@@ -15,6 +15,8 @@ namespace MediaMetadataEditor
       "title:Title|date:Release date|genre:Genre|description:Description|synopsis:Synopsis|director:Director|producer:Producer|writer:Writer|actors:Cast|studio:Studio|show:Show|season_number:Season number|episode_sort:Episode number|episode_id:Episode ID|network:Network|media_type:Media type|hd_video:HD video flag|rating:Rating|copyright:Copyright|language:Language".Split('|'),
       "title:Title|artist:Artist|album:Album|album_artist:Album artist|composer:Composer|performer:Performer|conductor:Conductor|track:Track / total|disc:Disc / total|date:Date / year|genre:Genre|grouping:Grouping|compilation:Compilation flag|lyrics:Lyrics|bpm:BPM|isrc:ISRC|publisher:Publisher|comment:Comment|copyright:Copyright|title-sort:Title sort|artist-sort:Artist sort|album-sort:Album sort|album_artist-sort:Album artist sort|composer-sort:Composer sort".Split('|')
     };
+    TabPage[] fullTabs;
+    Button customTagButton;
     void BuildWork()
     {
       work.Dock=DockStyle.Fill;
@@ -37,7 +39,7 @@ namespace MediaMetadataEditor
       fields.Items.AddRange(new object[]{"Common","Audiobook","Movie & TV","Music","All tags"});fields.SelectedIndex=0;
       fields.SelectedIndexChanged+=(s,e)=>{if(!loading)FillGrid();};
       tools.Controls.Add(fields);
-      tools.Controls.Add(ButtonOf("＋  Custom tag",CustomTag,Canvas,Ink));
+      customTagButton=ButtonOf("＋  Custom tag",CustomTag,Canvas,Ink); tools.Controls.Add(customTagButton);
       tools.Controls.Add(ButtonOf("↶  Reset tags",()=>{grid.EndEdit();changes.Clear();FillGrid();},Canvas,Ink));
       tagLayout.Controls.Add(tools,0,0);
       SetupGrid();tagLayout.Controls.Add(grid,0,1);
@@ -52,8 +54,9 @@ namespace MediaMetadataEditor
         ButtonOf("−  Remove",RemoveSubtitle,Canvas,Ink));
       TrackPage("♫  Audio",audio,"Select an audio track to remove or restore it before saving.",
         ButtonOf("−  Remove / restore",ToggleAudio,Canvas,Ink));
-      TrackPage("▧  Artwork",art,"Select an artwork item to export the original image.",
-        ButtonOf("⇩  Extract artwork",()=>Extract(art),Teal,White));
+      TrackPage("▧  Artwork",art,"Drop a JPG or PNG here to add or replace cover art.",
+        ButtonOf("＋  Add cover…",ChooseArtwork,Teal,White),
+        ButtonOf("⇩  Extract artwork",()=>Extract(art),Canvas,Ink));
       subs.MouseDown+=(s,e)=>{drag=subs.IndexFromPoint(e.Location);dragY=e.Y;};
       subs.MouseMove+=(s,e)=>{
         if(busy!=null||e.Button!=MouseButtons.Left||drag<0||Math.Abs(e.Y-dragY)<5)return;
@@ -70,8 +73,29 @@ namespace MediaMetadataEditor
         int item=subs.IndexFromPoint(subs.PointToClient(new Point(e.X,e.Y)));
         MoveSubtitle((int)e.Data.GetData(typeof(int)),item<0?order.Count-1:item);
       };
+      fullTabs=tabs.TabPages.Cast<TabPage>().ToArray();
       layout.Controls.Add(tabs,0,2);work.Controls.Add(layout);stage.Controls.Add(work);
     }
+    void ToggleMode(){if(busy==null)ToggleMode(!advanced);}
+
+    void ToggleMode(bool enabled)
+    {
+      var current=tabs.SelectedTab;
+      if(media!=null)grid.EndEdit();
+      advanced=enabled;
+      tabs.TabPages.Clear();
+      fullTabs[0].Text=advanced?"≡  Tags":"✎  Basic tags";
+      fullTabs[3].Text=advanced?"▧  Artwork":"▧  Cover art";
+      if(advanced)tabs.TabPages.AddRange(fullTabs);
+      else tabs.TabPages.AddRange(new[]{fullTabs[0],fullTabs[3]});
+      tabs.SelectedTab=current!=null&&tabs.TabPages.Contains(current)?current:fullTabs[0];
+      fields.Visible=customTagButton.Visible=replace.Visible=advanced;
+      mode.Text=advanced?"✦  Simple mode":"✦  Advanced";
+      if(media!=null)FillGrid();
+      ApplyResponsiveLayout();
+      UpdateUI();
+    }
+
     TabPage Page(string text)
     {
       var page=new TabPage(text){Padding=new Padding(11),BackColor=White,UseVisualStyleBackColor=false};
@@ -86,7 +110,7 @@ namespace MediaMetadataEditor
       list.DrawItem+=(s,e)=>{
         if(e.Index<0)return;
         var track=(Track)list.Items[e.Index];
-        string text=list==art?(String.IsNullOrWhiteSpace(track.Name)?"Embedded cover":track.Name)+"    ·    "+track.Codec:track.ToString();
+        string text=list==art?(String.IsNullOrWhiteSpace(track.Name)?"Embedded cover":track.Name)+"    ·    "+track.Codec+(track.ArtworkSource!=null?"    ·    pending save":""):track.ToString();
         string icon=list==subs?"☰  "+(e.Index+1)+"     ":list==audio?"♫    ":"▧    ";
         DrawRow(e,list,icon+text+(track.Removed?"    ·    pending removal":""),false);
       };
@@ -125,7 +149,7 @@ namespace MediaMetadataEditor
     {
       if(media==null)return;
       grid.EndEdit();loading=true;grid.Rows.Clear();
-      int index=Math.Max(0,fields.SelectedIndex);
+      int index=advanced?Math.Max(0,fields.SelectedIndex):0;
       var keys=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
       foreach(string field in index==4?Presets.SelectMany(p=>p):Presets[index]){
         string[] parts=field.Split(':');
@@ -194,6 +218,9 @@ namespace MediaMetadataEditor
     }
   }
 }
+
+
+
 
 
 
