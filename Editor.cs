@@ -31,7 +31,8 @@ namespace MediaMetadataEditor
     readonly TableLayoutPanel footerMessages;
     Label welcomeHeading, welcomeHint, welcomeFormats;
     Badge welcomeBadge;
-    bool applyingLayout;
+    bool applyingLayout, advanced;
+    Button mode, compactQueue;
     readonly ProgressBar progress=new ProgressBar{Style=ProgressBarStyle.Marquee,Height=5,Width=78,Visible=false};
     readonly string settings=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MediaMetadataEditor","ffmpeg-folder.txt");
     Media media;
@@ -116,13 +117,18 @@ namespace MediaMetadataEditor
       compactBar.BackColor=Navy;
       compactBar.Padding=new Padding(9,5,2,0);
       compactBar.Controls.Add(ButtonOf("＋  Files",ChooseFiles,Mint,Navy));
-      compactBar.Controls.Add(ButtonOf("▣  Queue",ChooseQueued,Canvas,Ink));
+      compactQueue=ButtonOf("▣  Queue",ChooseQueued,Canvas,Ink);
+      compactBar.Controls.Add(compactQueue);
       compactBar.Controls.Add(ButtonOf("⚙  FFmpeg setup",ChooseTools,Canvas,Ink));
       compactBar.Controls.Add(ButtonOf("ⓘ  Details",ShowDetails,Canvas,Ink));
+      mode=ButtonOf("✦  Advanced",ToggleMode,Mint,Navy);
+      compactBar.Controls.Add(mode);
       root.Controls.Add(compactBar,1,0);
       root.SetColumnSpan(compactBar,2);
 
+      ToggleMode(false);
       BindDrop(this);
+      foreach(var page in fullTabs.Where(p=>p.Parent==null))BindDrop(page);
       KeyDown+=(s,e)=>{
         if(busy!=null) return;
         if(e.Control && e.KeyCode==Keys.O){ChooseFiles();e.SuppressKeyPress=true;}
@@ -195,15 +201,19 @@ namespace MediaMetadataEditor
       applyingLayout=true;root.SuspendLayout();footer.SuspendLayout();
       try{
         FitButtons(this,LayoutDpi());
-        bool showSidebar=ClientSize.Width>=Pixels(875), showInspector=ClientSize.Width>=Pixels(1120);
+        bool showSidebar=advanced&&ClientSize.Width>=Pixels(875), showInspector=advanced&&ClientSize.Width>=Pixels(1120);
         bool stacked=ClientSize.Width<Pixels(730);
         root.ColumnStyles[0].Width=showSidebar?Pixels(218):0;
         root.ColumnStyles[2].Width=showInspector?Pixels(232):0;
-        root.RowStyles[0].Height=showInspector?0:Pixels(46);
+        root.RowStyles[0].Height=Pixels(46);
         root.RowStyles[2].Height=stacked?Pixels(72):Pixels(53);
-        sidebar.Visible=showSidebar;inspector.Visible=showInspector;compactBar.Visible=!showInspector;
+        sidebar.Visible=showSidebar;inspector.Visible=showInspector;compactBar.Visible=true;
+        compactQueue.Visible=advanced&&!showSidebar;
+        var detailsButton=compactBar.Controls.Cast<Control>().First(c=>c.Text.Contains("Details"));
+        detailsButton.Visible=advanced&&!showInspector;
         stage.Padding=new Padding(Pixels(showSidebar?20:12));
-        welcomeHeading.Text=ClientSize.Width<Pixels(620)?"Drop media here":"Drop your media here";
+        welcomeHeading.Text=advanced?(ClientSize.Width<Pixels(620)?"Drop media here":"Drop your media here"):"Drop one file here";
+        welcomeHint.Text=advanced?"Edit tags, organize subtitles, or save cover art.":"Give it a title, tidy its tags, or add a cover.";
         welcomeHint.Visible=ClientSize.Width>=Pixels(650)&&ClientSize.Height>=Pixels(460);
         welcomeBadge.Visible=ClientSize.Height>=Pixels(410);
         welcomeFormats.Visible=ClientSize.Height>=Pixels(370);
@@ -383,6 +393,8 @@ namespace MediaMetadataEditor
     }
   }
 }
+
+
 
 
 
