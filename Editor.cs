@@ -21,7 +21,7 @@ namespace MediaMetadataEditor
     readonly ComboBox fields=new ComboBox();
     readonly Panel stage=new Panel(), welcome=new Panel(), work=new Panel();
     readonly Label title=LabelOf("",19,Ink), details=LabelOf("Open a media file.",10,Muted),
-      status=LabelOf("Add files to start.",10,Muted), count=LabelOf("FILES   /   0",9,Mint);
+      status=LabelOf("Drop a file here or choose Files to get started.",10,Muted), count=LabelOf("FILES   /   0",9,Mint);
     readonly CheckBox decode=new CheckBox{Text="Decode after saving",Checked=true,AutoSize=true,MaximumSize=new Size(203,0)},
       extended=new CheckBox{Text="Store extended MP4 tags",AutoSize=true};
     readonly Button save, replace, cancel, configure, add;
@@ -81,7 +81,7 @@ namespace MediaMetadataEditor
       rail.Controls.Add(queue,0,3);
       var remove=ButtonOf("−  Remove from queue",RemoveFile,Color.FromArgb(32,66,77),White);
       remove.Dock=DockStyle.Bottom; rail.Controls.Add(remove,0,4);
-      configure=ButtonOf("⚙  FFmpeg settings",ChooseTools,Color.FromArgb(32,66,77),White);
+      configure=ButtonOf("⚙  Set up FFmpeg",ChooseTools,Color.FromArgb(32,66,77),White);
       configure.Dock=DockStyle.Bottom; rail.Controls.Add(configure,0,5);
       rail.Controls.Add(LabelOf("●   LOCAL PROCESSING",8,Mint),0,6);
 
@@ -117,7 +117,7 @@ namespace MediaMetadataEditor
       compactBar.Padding=new Padding(9,5,2,0);
       compactBar.Controls.Add(ButtonOf("＋  Files",ChooseFiles,Mint,Navy));
       compactBar.Controls.Add(ButtonOf("▣  Queue",ChooseQueued,Canvas,Ink));
-      compactBar.Controls.Add(ButtonOf("⚙  FFmpeg",ChooseTools,Canvas,Ink));
+      compactBar.Controls.Add(ButtonOf("⚙  FFmpeg setup",ChooseTools,Canvas,Ink));
       compactBar.Controls.Add(ButtonOf("ⓘ  Details",ShowDetails,Canvas,Ink));
       root.Controls.Add(compactBar,1,0);
       root.SetColumnSpan(compactBar,2);
@@ -203,7 +203,7 @@ namespace MediaMetadataEditor
         root.RowStyles[2].Height=stacked?Pixels(72):Pixels(53);
         sidebar.Visible=showSidebar;inspector.Visible=showInspector;compactBar.Visible=!showInspector;
         stage.Padding=new Padding(Pixels(showSidebar?20:12));
-        welcomeHeading.Text=ClientSize.Width<Pixels(620)?"Drop media here":"Drop media files here";
+        welcomeHeading.Text=ClientSize.Width<Pixels(620)?"Drop media here":"Drop your media here";
         welcomeHint.Visible=ClientSize.Width>=Pixels(650)&&ClientSize.Height>=Pixels(460);
         welcomeBadge.Visible=ClientSize.Height>=Pixels(410);
         welcomeFormats.Visible=ClientSize.Height>=Pixels(370);
@@ -233,7 +233,7 @@ namespace MediaMetadataEditor
         items.SelectedIndex=Math.Max(0,queue.SelectedIndex);
         items.DoubleClick+=(s,e)=>dialog.DialogResult=DialogResult.OK;
         layout.Controls.Add(items,0,0);DialogActions(dialog,layout,1);dialog.Controls.Add(layout);
-        if(dialog.ShowDialog(this)==DialogResult.OK&&items.SelectedIndex>=0)
+        if(ShowEditorDialog(dialog)==DialogResult.OK&&items.SelectedIndex>=0)
           queue.SelectedIndex=items.SelectedIndex;
       }
     }
@@ -248,7 +248,7 @@ namespace MediaMetadataEditor
         var extra=new CheckBox{Text=extended.Text,Checked=extended.Checked,Enabled=extended.Enabled,AutoSize=true};
         rows.Controls.Add(info,0,0);rows.Controls.Add(full,0,1);rows.Controls.Add(extra,0,2);
         DialogActions(dialog,rows,3);dialog.Controls.Add(rows);
-        if(dialog.ShowDialog(this)==DialogResult.OK){decode.Checked=full.Checked;extended.Checked=extra.Checked;}
+        if(ShowEditorDialog(dialog)==DialogResult.OK){decode.Checked=full.Checked;extended.Checked=extra.Checked;}
       }
     }
 
@@ -268,7 +268,7 @@ namespace MediaMetadataEditor
     }
     static Button ButtonOf(string text,Action action,Color back,Color fore)
     {
-      var button=new Button{Text=text,AutoSize=true,MinimumSize=new Size(34,33),Height=33,Padding=new Padding(7,0,7,0),
+      var button=new HarborButton{Text=text,AutoSize=true,MinimumSize=new Size(34,33),Height=33,Padding=new Padding(7,0,7,0),
         FlatStyle=FlatStyle.Flat,BackColor=back,ForeColor=fore,Cursor=Cursors.Hand,UseVisualStyleBackColor=false,Margin=new Padding(0,2,7,2)};
       if(text=="↑" || text=="↓"){button.AutoSize=false;button.Size=new Size(34,33);}
       button.FlatAppearance.BorderSize=0; button.Click+=(s,e)=>action(); return button;
@@ -296,14 +296,21 @@ namespace MediaMetadataEditor
       var layout=Rows(Canvas,0,23,56,-1);
       layout.Controls.Add(LabelOf("WORKSPACE",9,Muted),0,0);
       layout.Controls.Add(LabelOf("Edit media metadata",23,Ink),0,1);
-      var card=new Panel{Dock=DockStyle.Fill,BackColor=White,Margin=Padding.Empty};
+      var card=new Panel{Dock=DockStyle.Fill,BackColor=Canvas,Margin=Padding.Empty};
       card.Paint+=(s,e)=>{using(var pen=new Pen(Color.FromArgb(170,202,202)))
-        {pen.DashStyle=System.Drawing.Drawing2D.DashStyle.Dot;e.Graphics.DrawRectangle(pen,0,0,card.Width-1,card.Height-1);}};
+                  {
+            e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using(var shape=Rounded(new Rectangle(1,1,card.Width-3,card.Height-3),Pixels(13)))
+            {
+              e.Graphics.FillPath(Brushes.White,shape);
+              pen.DashStyle=System.Drawing.Drawing2D.DashStyle.Dot;e.Graphics.DrawPath(pen,shape);
+            }
+          }};
       var content=new TableLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=1,RowCount=5,BackColor=White};
       welcomeBadge=new Badge(62){Anchor=AnchorStyles.None,Margin=new Padding(0,0,0,13)};
       content.Controls.Add(welcomeBadge,0,0);
-      welcomeHeading=LabelOf("Drop media files here",20,Ink); CenterItem(content,welcomeHeading,1,3);
-      welcomeHint=LabelOf("Edit tags, reorder subtitles, and extract artwork.",10,Muted); CenterItem(content,welcomeHint,2,7);
+      welcomeHeading=LabelOf("Drop your media here",20,Ink); CenterItem(content,welcomeHeading,1,3);
+      welcomeHint=LabelOf("Edit tags, organize subtitles, or save cover art.",10,Muted); CenterItem(content,welcomeHint,2,7);
       CenterItem(content,ButtonOf("Choose files…",ChooseFiles,Teal,White),3,10);
       welcomeFormats=LabelOf("MKV   ·   MP4   ·   M4A   ·   M4B   ·   MP3",9,Muted); CenterItem(content,welcomeFormats,4,13);
       card.Controls.Add(content);
@@ -313,6 +320,44 @@ namespace MediaMetadataEditor
     static void CenterItem(TableLayoutPanel panel,Control control,int row,int top)
     {
       control.Anchor=AnchorStyles.None;control.Margin=new Padding(0,top,0,3);panel.Controls.Add(control,0,row);
+    }
+
+    static System.Drawing.Drawing2D.GraphicsPath Rounded(Rectangle area,int radius)
+    {
+      var path=new System.Drawing.Drawing2D.GraphicsPath();
+      if(area.Width<=0||area.Height<=0)return path;
+      int diameter=Math.Min(radius*2,Math.Min(area.Width,area.Height));
+      path.AddArc(area.Left,area.Top,diameter,diameter,180,90);
+      path.AddArc(area.Right-diameter,area.Top,diameter,diameter,270,90);
+      path.AddArc(area.Right-diameter,area.Bottom-diameter,diameter,diameter,0,90);
+      path.AddArc(area.Left,area.Bottom-diameter,diameter,diameter,90,90);
+      path.CloseFigure();
+      return path;
+    }
+
+    sealed class HarborButton:Button
+    {
+      bool hovering;
+      protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hovering=true;Invalidate();}
+      protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hovering=false;Invalidate();}
+      protected override void OnPaint(PaintEventArgs e)
+      {
+        Color backdrop=Parent==null?SystemColors.Control:Parent.BackColor;
+        e.Graphics.Clear(backdrop);
+        e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        int radius=Math.Max(4,Height/5);
+        Color fill=!Enabled?Color.FromArgb(229,238,237):hovering?ControlPaint.Light(BackColor,0.18f):BackColor;
+        Color text=Enabled?ForeColor:Muted;
+        using(var shape=Rounded(new Rectangle(0,0,Width-1,Height-1),radius))
+        using(var brush=new SolidBrush(fill))
+        {
+          e.Graphics.FillPath(brush,shape);
+          if(Focused&&ShowFocusCues)
+            using(var pen=new Pen(Enabled&&fill==Teal?White:Teal))e.Graphics.DrawPath(pen,shape);
+        }
+        TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,text,
+          TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine);
+      }
     }
 
     sealed class Badge:Control
@@ -338,6 +383,9 @@ namespace MediaMetadataEditor
     }
   }
 }
+
+
+
 
 
 
