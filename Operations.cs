@@ -13,6 +13,35 @@ namespace MediaMetadataEditor
   {
     static bool IsMedia(string path){return MediaTools.MediaExtensions.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase);}
     static bool IsSubtitle(string path){return MediaTools.SubtitleExtensions.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase);}
+    static bool IsArtwork(string path)
+    {
+      return new[]{".jpg",".jpeg",".png"}.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase);
+    }
+
+    async void ChooseArtwork()
+    {
+      using(var dialog=new OpenFileDialog{Title="Choose cover art",Filter="Cover images|*.jpg;*.jpeg;*.png"})
+        if(dialog.ShowDialog(this)==DialogResult.OK)await AddArtwork(dialog.FileName);
+    }
+
+    async Task AddArtwork(string path)
+    {
+      if(busy!=null)return;
+      if(media==null){Notice("Open a media file before adding cover art.");return;}
+      tabs.SelectedTab=fullTabs[3];
+      var existing=art.SelectedItem as Track ?? media.Tracks.FirstOrDefault(t=>t.Cover);
+      if(existing!=null&&!Ask("Replace the current cover with “"+Path.GetFileName(path)+"”?","Replace cover art"))return;
+
+      await Run("Checking the cover image…",(tools,token)=>tools.ReadArtwork(Path.GetFullPath(path),token),cover=>{
+        if(existing==null)media.Tracks.Add(cover);
+        else media.Tracks[media.Tracks.IndexOf(existing)]=cover;
+        trackDirty=true;
+        ShowTracks();
+        art.SelectedItem=cover;
+        status.Text=existing==null?"Cover added. Save to embed it.":"Cover replaced. Save to apply the change.";
+      });
+    }
+
     void BindDrop(Control control)
     {
       if(control is TextBoxBase||control is ComboBox)return;
@@ -25,12 +54,26 @@ namespace MediaMetadataEditor
     }
     async void ChooseFiles()
     {
-      using(var dialog=new OpenFileDialog{Multiselect=true,Title="Add media files",Filter="Media files|*.mkv;*.mp4;*.m4a;*.m4b;*.mp3"})
+      using(var dialog=new OpenFileDialog{Multiselect=advanced,Title=advanced?"Add media files":"Open a media file",Filter="Media files|*.mkv;*.mp4;*.m4a;*.m4b;*.mp3"})
         if(dialog.ShowDialog(this)==DialogResult.OK)await AddPaths(dialog.FileNames);
     }
     async Task AddPaths(string[] paths)
     {
       string[] mediaPaths=paths.Where(p=>File.Exists(p)&&IsMedia(p)).Select(Path.GetFullPath).ToArray();
+      if(!advanced){
+        if(mediaPaths.Length>1){Notice("Simple mode opens one file at a time. Choose one file, or switch to Advanced for a queue.");return;}
+        if(mediaPaths.Length==1){
+          if(media==null)KeepSingleFile(mediaPaths[0]);
+          await Open(mediaPaths[0],false);
+          if(media==null||!String.Equals(media.Path,mediaPaths[0],StringComparison.OrdinalIgnoreCase))return;
+          KeepSingleFile(media.Path);
+        }
+        var covers=paths.Where(p=>File.Exists(p)&&IsArtwork(p)).ToArray();
+        if(covers.Length==1)await AddArtwork(covers[0]);
+        else if(covers.Length>1)Notice("Drop one cover image at a time.");
+        else if(paths.Any(IsSubtitle))Notice("Switch to Advanced to add subtitle tracks.");
+        return;
+      }
       foreach(string path in mediaPaths)if(!queue.Items.Cast<string>().Contains(path,StringComparer.OrdinalIgnoreCase))queue.Items.Add(path);
       if(mediaPaths.Length>0){
         if(media==null)await Open(mediaPaths[0],false);
@@ -39,7 +82,10 @@ namespace MediaMetadataEditor
       UpdateUI();
       var subtitles=paths.Where(p=>File.Exists(p)&&IsSubtitle(p)).ToArray();
       if(subtitles.Length>0)await AddSubtitles(subtitles);
-      else if(mediaPaths.Length==0)status.Text="Drop an MKV, MP4, M4A, M4B, MP3, or subtitle file.";
+      var images=paths.Where(p=>File.Exists(p)&&IsArtwork(p)).ToArray();
+      if(images.Length==1)await AddArtwork(images[0]);
+      else if(images.Length>1)Notice("Drop one cover image at a time.");
+      else if(subtitles.Length==0&&mediaPaths.Length==0)status.Text="Drop a media file, subtitle, or JPG or PNG cover.";
     }
     async Task Open(string path,bool discard)
     {
@@ -47,6 +93,7 @@ namespace MediaMetadataEditor
       if(!discard&&!Discard()){SelectQueue();return;}
       bool success=await Run("Reading media metadata…",(tools,token)=>tools.Probe(path,false,token),loaded=>{
         if(!loaded.Tracks.Any(t=>t.Kind=="video"||t.Kind=="audio"))throw new InvalidOperationException("No audio or video tracks were found.");
+        if(!advanced)KeepSingleFile(path);
         media=loaded;order.Clear();order.AddRange(media.Tracks.Where(t=>t.Kind=="subtitle"));changes.Clear();trackDirty=false;
         loading=true;
         extended.Checked=MediaTools.IsMp4(path)&&media.Tags.Keys.Any(Mp4Metadata.IsExtendedKey);
@@ -55,6 +102,13 @@ namespace MediaMetadataEditor
         loading=false;FillGrid();ShowTracks();SelectQueue();status.Text="Ready";
       });
       if(!success)SelectQueue();
+    }
+    void KeepSingleFile(string path)
+    {
+      selecting=true;
+      queue.Items.Clear();
+      queue.Items.Add(path);
+      selecting=false;
     }
     void SelectQueue()
     {
@@ -432,6 +486,9 @@ namespace MediaMetadataEditor
     }
   }
 }
+
+
+
 
 
 
