@@ -27,6 +27,8 @@ MP3 does not carry subtitle tracks. MP4-family files use timed text for new text
 
 ![Audiobook tags and save options](audiobook.png)
 
+![Compact layout at 225% Windows scaling](compact.png)
+
 ## Build
 
 Run `build.ps1` in Windows PowerShell with the 64-bit .NET Framework compiler installed. The output is a single x64 executable. The release includes a SHA-256 checksum for the unsigned binary.
