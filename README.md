@@ -7,12 +7,12 @@ A portable Windows utility for editing MKV, MP4, M4A, M4B, and MP3 files. It use
 ## Getting started
 
 1. Download `MediaMetadataEditor.exe` from [Releases](https://github.com/bartonjd/media-metahuman/releases/latest).
-2. Open **Settings** and select **Set up FFmpeg** and choose **Install with WinGet**. Windows asks for administrator approval, and the editor finds both tools after installation. If you already have FFmpeg, paste its `bin` folder path (including `%LOCALAPPDATA%` paths), use **Browse AppData**, or get a [Windows build](https://ffmpeg.org/download.html#build-windows).
+2. In **Settings**, select **Set up FFmpeg**, then choose **Install with WinGet**. Windows asks for administrator approval, and the editor finds both tools after installation. If you already have FFmpeg, paste its `bin` folder path (including `%LOCALAPPDATA%` paths), use **Browse AppData**, or get a [Windows build](https://ffmpeg.org/download.html#build-windows).
 3. Drop one file into Simple Mode. Choose **Advanced** to queue multiple files.
 
 ## Editing media
 
-**Simple Mode** opens by default. Edit one file at a time in **Basic tags** and **Cover art**. Drop a JPG or PNG onto **Cover art** to add it, or confirm replacement if an image already exists. Use **Reset** to revert edits or close the file. Choose a color palette in **Settings**. Switch to **Advanced** for the queue, full tag presets, track tools, and original-replacement options.
+**Simple Mode** opens by default. Edit one file at a time in **Basic tags** and **Cover art**. Drop a JPG or PNG onto **Cover art** to add it, or confirm replacement if an image already exists. Use **Reset** to revert edits or close the file. Use **Settings** to switch dark mode on or off and choose an accent color. Orange uses the Amber icons. Other accents use the Neutral icons. Switch to **Advanced** for the queue, full tag presets, track tools, and original-replacement options.
 
 - **Tags** has audiobook, movie and TV, and music presets. Use **All tags** to see the fields read from the source or add a custom key. Hover over a truncated value to read it or click it to open the resizable editor.
 - **Subtitles** accepts drag-and-drop files. A filename like `movie.en-US.srt` produces an English track. Duplicate names prompt you to replace the existing track, keep both, or skip the incoming track. Drag rows to change playback order.

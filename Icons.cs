@@ -10,45 +10,75 @@ namespace MediaMetadataEditor {
     static double Number(XmlNode node,string key){
       return Double.Parse(node.Attributes[key].Value,System.Globalization.CultureInfo.InvariantCulture);
     }
+    static M.Color SvgColor(string text){
+      return (M.Color)M.ColorConverter.ConvertFromString(text);
+    }
+    // Each supplied SVG has one local gradient and clipping path.
+    static M.Geometry Shape(XmlElement el){
+      if(el.LocalName=="circle")
+        return new M.EllipseGeometry(new W.Point(Number(el,"cx"),Number(el,"cy")),Number(el,"r"),Number(el,"r"));
+      var shape=M.Geometry.Parse((el.GetAttribute("fill-rule")=="evenodd"||el.GetAttribute("clip-rule")=="evenodd"?"F0 ":"F1 ")+el.GetAttribute("d"));
+      if(el.GetAttribute("transform")=="scale(.64)"){
+        shape=shape.Clone();
+        shape.Transform=new M.ScaleTransform(.64,.64);
+      }
+      return shape;
+    }
+    static void Artwork(M.DrawingContext dc,XmlElement svg){
+      var stops=svg.GetElementsByTagName("stop");
+      var gradient=new M.LinearGradientBrush(SvgColor(stops[0].Attributes["stop-color"].Value),
+        SvgColor(stops[1].Attributes["stop-color"].Value),new W.Point(0,0),new W.Point(.35,1));
+      var clip=Shape((XmlElement)svg.GetElementsByTagName("clipPath")[0].FirstChild);
+      foreach(XmlElement el in svg.ChildNodes){
+        if(el.LocalName=="path")PaintPart(dc,el,gradient);
+        if(el.LocalName!="g")continue;
+        dc.PushClip(clip);
+        foreach(XmlElement part in el.ChildNodes)PaintPart(dc,part,gradient);
+        dc.Pop();
+      }
+    }
+    static void PaintPart(M.DrawingContext dc,XmlElement el,M.Brush gradient){
+      string fill=el.GetAttribute("fill");
+      M.Brush brush=fill.StartsWith("url(")?gradient:fill=="none"?null:new M.SolidColorBrush(SvgColor(fill));
+      M.Pen pen=null;
+      if(el.HasAttribute("stroke")){
+        pen=new M.Pen(new M.SolidColorBrush(SvgColor(el.GetAttribute("stroke"))),Number(el,"stroke-width"));
+        if(el.GetAttribute("stroke-linecap")=="round")pen.StartLineCap=pen.EndLineCap=M.PenLineCap.Round;
+      }
+      dc.DrawGeometry(brush,pen,Shape(el));
+    }
+    const int IconCount=16;
     static void RenderIcons(){
+      if(icons!=null)return;
       var doc=new XmlDocument{XmlResolver=null};
       using(var input=typeof(Editor).Assembly.GetManifestResourceStream("Icons.svg"))doc.Load(input);
       var visual=new M.DrawingVisual();
-      int count=0;
+      int index=0;
       using(var dc=visual.RenderOpen()){
-        dc.PushTransform(new M.ScaleTransform(4,4));
-        var mid=ColorTranslator.FromHtml(new[]{"#158579","#A76600","#48841D","#677487","#356CC2"}[palette]);
-        for(int variant=0;variant<3;variant++){
-          count=0;
-          foreach(XmlNode icon in doc.DocumentElement.ChildNodes){
-            dc.PushTransform(new M.TranslateTransform(24*count++,24*variant));
-            foreach(XmlNode n in icon.ChildNodes){
-              if(n.Name=="title")continue;
-              bool light=n.Attributes["fill"].Value=="#54E3BC";
-              var c=variant==1?(light?White:Mint):
-                variant==2?(light?Color.FromArgb(207,66,71):Color.DarkRed):light?mid:Navy;
-              var brush=new M.SolidColorBrush(M.Color.FromRgb(c.R,c.G,c.B));
-              if(n.Name=="path")dc.DrawGeometry(brush,null,M.Geometry.Parse(n.Attributes["d"].Value));
-              if(n.Name=="rect")dc.DrawRoundedRectangle(brush,null,new W.Rect(Number(n,"x"),Number(n,"y"),Number(n,"width"),Number(n,"height")),Number(n,"rx"),Number(n,"rx"));
-              if(n.Name=="circle")dc.DrawEllipse(brush,null,new W.Point(Number(n,"cx"),Number(n,"cy")),Number(n,"r"),Number(n,"r"));
-            }
-            dc.Pop();
-          }
+        foreach(XmlElement svg in doc.DocumentElement.ChildNodes){
+          double scale=96.0/Double.Parse(svg.GetAttribute("viewBox").Split(' ')[2],System.Globalization.CultureInfo.InvariantCulture);
+          dc.PushTransform(new M.TranslateTransform(96*(index%IconCount),96*(index/IconCount)));
+          dc.PushTransform(new M.ScaleTransform(scale,scale));
+          Artwork(dc,svg);
+          dc.Pop();dc.Pop();
+          index++;
         }
-        dc.Pop();
       }
-      var sheet=new I.RenderTargetBitmap(count*96,288,96,96,M.PixelFormats.Pbgra32);
+            var sheet=new I.RenderTargetBitmap(IconCount*96,192,96,96,M.PixelFormats.Pbgra32);
       sheet.Render(visual);
-      var bmp=new Bitmap(sheet.PixelWidth,288,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-      var bits=bmp.LockBits(new Rectangle(0,0,bmp.Width,288),System.Drawing.Imaging.ImageLockMode.WriteOnly,bmp.PixelFormat);
-      try{sheet.CopyPixels(W.Int32Rect.Empty,bits.Scan0,bits.Stride*288,bits.Stride);}
+      var bmp=new Bitmap(sheet.PixelWidth,192,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+      var bits=bmp.LockBits(new Rectangle(0,0,bmp.Width,192),System.Drawing.Imaging.ImageLockMode.WriteOnly,bmp.PixelFormat);
+      try{sheet.CopyPixels(W.Int32Rect.Empty,bits.Scan0,bits.Stride*192,bits.Stride);}
       finally{bmp.UnlockBits(bits);}
-      if(icons!=null)icons.Dispose();
+
       icons=bmp;
     }
     static int Symbol(string text){
       if(String.IsNullOrEmpty(text))return -1;
       if(text[0]=='✎')return 3;
+      if(text[0]=='▰')return 2;
+      if(text[0]=='✓'&&!text.Contains("Save"))return 14;
+      if(text[0]=='ⓘ'||text[0]=='▣')return 9;
       int i="＋↻✓⇩−⚙☷▰⟲□".IndexOf(text[0]);
       return i<0?-1:i+2;
     }

@@ -28,7 +28,7 @@ namespace MediaMetadataEditor
     {
       if(busy!=null)return;
       if(media==null){Notice("Open a media file before adding cover art.");return;}
-      tabs.SelectedTab=fullTabs[3];
+      SelectPage(3);
       var existing=art.SelectedItem as Track ?? media.Tracks.FirstOrDefault(t=>t.Cover);
       if(existing!=null&&!Ask("Replace the current cover with “"+Path.GetFileName(path)+"”?","Replace cover art"))return;
 
@@ -98,7 +98,7 @@ namespace MediaMetadataEditor
         loading=true;
         extended.Checked=MediaTools.IsMp4(path)&&media.Tags.Keys.Any(Mp4Metadata.IsExtendedKey);
         string ext=Path.GetExtension(path).ToLowerInvariant();
-        fields.SelectedIndex=ext==".m4b"?1:ext==".mp3"||ext==".m4a"?3:0;
+        SetPreset(ext==".m4b"?1:ext==".mp3"||ext==".m4a"?3:0);
         loading=false;FillGrid();ShowTracks();SelectQueue();status.Text="";
       });
       if(!success)SelectQueue();
@@ -135,13 +135,13 @@ namespace MediaMetadataEditor
       var chosen=MediaTools.FindDirectory(ffmpegFolder);
       string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
       using(var dialog=Dialog("Set up FFmpeg",new Size(530,268))){
-        var layout=Rows(White,15,40,48,24,40,42,43);
+        var layout=Rows(Surface,15,40,48,24,40,42,43);
         layout.Controls.Add(LabelOf(chosen==null?"Let’s set up FFmpeg":"FFmpeg is ready",16,Ink),0,0);
         var hint=LabelOf("Install both tools with WinGet, or enter the path to an existing FFmpeg bin folder.",10,Muted);
         hint.Dock=DockStyle.Fill;
         layout.Controls.Add(hint,0,1);
         layout.Controls.Add(LabelOf("FFmpeg folder  ·  accepts %LOCALAPPDATA% paths",9,Muted),0,2);
-        var path=new TextBox{Dock=DockStyle.Top,Text=chosen??""};
+        var path=new TextBox{BackColor=Canvas,ForeColor=Ink,Dock=DockStyle.Top,Text=chosen??""};
         layout.Controls.Add(path,0,3);
         var browseActions=Flow();
         browseActions.Controls.Add(ButtonOf("Browse…",()=>PickFfmpeg(path,false,local),Canvas,Ink));
@@ -155,7 +155,7 @@ namespace MediaMetadataEditor
           }
           path.Text=folder;
           dialog.DialogResult=DialogResult.OK;
-        },Teal,White);
+        },Mint,Navy);
         browseActions.Controls.Add(use);
         layout.Controls.Add(browseActions,0,4);
         var installActions=Flow();
@@ -284,6 +284,7 @@ namespace MediaMetadataEditor
       if(resetButton.Visible!=ready){resetButton.Visible=ready;ApplyResponsiveLayout();}resetButton.Enabled=openButton.Enabled=!running;welcome.Visible=!ready;work.Visible=ready;
       if(ready)work.BringToFront();else welcome.BringToFront();
       work.Enabled=queue.Enabled=configure.Enabled=add.Enabled=!running;
+      save.Visible=ready;replace.Visible=advanced&&ready;
       save.Enabled=replace.Enabled=decode.Enabled=ready&&!running;
       extended.Enabled=ready&&!running&&MediaTools.IsMp4(media.Path);
       cancel.Visible=progress.Visible=running;count.Text="FILES   /   "+queue.Items.Count;
@@ -316,7 +317,10 @@ namespace MediaMetadataEditor
     {
       object before=list.SelectedItem;
       list.BeginUpdate();list.Items.Clear();list.Items.AddRange(tracks.Cast<object>().ToArray());
-      if(before!=null)list.SelectedItem=before;list.EndUpdate();
+      if(before!=null)list.SelectedItem=before;
+      if(list.Items.Count>0&&list.SelectedIndex<0)list.SelectedIndex=0;
+      list.EndUpdate();
+      list.Visible=list.Items.Count>0;list.Parent.Invalidate();
     }
 
     async void ChooseSubtitles()
@@ -331,7 +335,7 @@ namespace MediaMetadataEditor
       if(busy!=null)return;
       if(media==null){Notice("Open a media file before adding subtitles.");return;}
       if(Path.GetExtension(media.Path).Equals(".mp3",StringComparison.OrdinalIgnoreCase)){Notice("MP3 does not support embedded subtitles.");return;}
-      tabs.SelectedIndex=1;
+      SelectPage(1);
       var source=media;
       await Run("Reading subtitle files…",(tools,token)=>{
         var tracks=new List<Track>();var errors=new List<string>();
@@ -387,14 +391,14 @@ namespace MediaMetadataEditor
     {
       var track=subs.SelectedItem as Track;if(track==null)return;
       using(var dialog=Dialog("Subtitle properties",new Size(390,214))){
-        var rows=Rows(White,12,24,31,24,31,34,42);
-        var name=new TextBox{Dock=DockStyle.Top,Text=SubtitleName(track)??""};
-        var language=new TextBox{Dock=DockStyle.Top,Text=track.Language??""};
+        var rows=Rows(Surface,12,24,31,24,31,34,42);
+        var name=new TextBox{BackColor=Canvas,ForeColor=Ink,Dock=DockStyle.Top,Text=SubtitleName(track)??""};
+        var language=new TextBox{BackColor=Canvas,ForeColor=Ink,Dock=DockStyle.Top,Text=track.Language??""};
         rows.Controls.Add(LabelOf("Track name",10,Muted),0,0);rows.Controls.Add(name,0,1);
         rows.Controls.Add(LabelOf("Language code (e.g. en, en-US, fra)",10,Muted),0,2);rows.Controls.Add(language,0,3);
         var options=Flow();
-        var defaultOption=new CheckBox{Text="Default",AutoSize=true,Checked=track.Flags.Contains("default")};
-        var forced=new CheckBox{Text="Forced",AutoSize=true,Checked=track.Flags.Contains("forced")};
+        var defaultOption=new ThemeCheck{Text="Default",AutoSize=true,Checked=track.Flags.Contains("default")};
+        var forced=new ThemeCheck{Text="Forced",AutoSize=true,Checked=track.Flags.Contains("forced")};
         options.Controls.AddRange(new Control[]{defaultOption,forced});rows.Controls.Add(options,0,4);
         DialogActions(dialog,rows,5);dialog.Controls.Add(rows);
         if(ShowEditorDialog(dialog)!=DialogResult.OK)return;
@@ -533,7 +537,7 @@ namespace MediaMetadataEditor
     void Notice(string text)
     {
       if(text.Length>2000)text=text.Substring(0,2000)+"…";
-      MessageBox.Show(this,text,"Media Metadata Editor",MessageBoxButtons.OK,MessageBoxIcon.Information);
+      MessageBox.Show(this,text,"Media Metahuman",MessageBoxButtons.OK,MessageBoxIcon.Information);
     }
   }
 }

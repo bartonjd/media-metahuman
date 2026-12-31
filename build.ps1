@@ -9,7 +9,7 @@ if (!(Test-Path -LiteralPath $compiler)) {
 Push-Location -LiteralPath $PSScriptRoot
 try {
     $sources = 'Icons.cs', 'AssemblyInfo.cs', 'Editor.cs', 'Workspace.cs', 'Operations.cs', 'MediaTools.cs', 'Mp4Metadata.cs'
-    & $compiler /nologo /target:winexe /optimize+ /warnaserror+ /platform:x64 /win32icon:MediaMetadataEditor.ico /resource:Icons.svg,Icons.svg "/reference:$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF\WindowsBase.dll" "/reference:$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF\PresentationCore.dll" "/out:$Output" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll $sources
+    & $compiler /nologo /target:winexe /optimize+ /warnaserror+ /platform:x64 /win32icon:Metahuman-M.ico /resource:Icons.svg,Icons.svg "/reference:$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF\WindowsBase.dll" "/reference:$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF\PresentationCore.dll" "/out:$Output" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll $sources
     if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE." }
 } finally {
     Pop-Location
