@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Drawing;
@@ -25,6 +25,13 @@ namespace MediaMetadataEditor
     readonly CheckBox decode=new CheckBox{Text="Decode after saving",Checked=true,AutoSize=true,MaximumSize=new Size(203,0)},
       extended=new CheckBox{Text="Store extended MP4 tags",AutoSize=true};
     readonly Button save, replace, cancel, configure, add;
+    readonly TableLayoutPanel root, footer;
+    readonly TableLayoutPanel sidebar, inspector;
+    readonly FlowLayoutPanel compactBar, footerActions;
+    readonly TableLayoutPanel footerMessages;
+    Label welcomeHeading, welcomeHint, welcomeFormats;
+    Badge welcomeBadge;
+    bool applyingLayout;
     readonly ProgressBar progress=new ProgressBar{Style=ProgressBarStyle.Marquee,Height=5,Width=78,Visible=false};
     readonly string settings=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MediaMetadataEditor","ffmpeg-folder.txt");
     Media media;
@@ -47,21 +54,23 @@ namespace MediaMetadataEditor
     Editor(string[] args)
     {
       Text="Media Metadata Editor"; Font=new Font("Segoe UI",10); ForeColor=Ink;
-      BackColor=Canvas; Size=new Size(1230,790); MinimumSize=new Size(950,610);
-      StartPosition=FormStartPosition.CenterScreen; AutoScaleMode=AutoScaleMode.Dpi; KeyPreview=true;
+      BackColor=Canvas; Size=new Size(1230,790);
+      StartPosition=FormStartPosition.CenterScreen; KeyPreview=true; SuspendLayout();
       Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
       try { if(File.Exists(settings)) ffmpegFolder=File.ReadAllText(settings).Trim(); } catch(IOException) {}
 
-      var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=3,RowCount=2};
+      root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=3,RowCount=3};
       root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,218));
       root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
       root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,232));
+      root.RowStyles.Add(new RowStyle(SizeType.Absolute,0));
       root.RowStyles.Add(new RowStyle(SizeType.Percent,100));
       root.RowStyles.Add(new RowStyle(SizeType.Absolute,62));
       Controls.Add(root);
 
-      var rail=Rows(Navy,16,63,29,43,-1,42,43,29);
-      root.Controls.Add(rail,0,0); root.SetRowSpan(rail,2);
+      sidebar=Rows(Navy,16,63,29,43,-1,42,43,29);
+      var rail=sidebar;
+      root.Controls.Add(rail,0,0); root.SetRowSpan(rail,3);
       var brand=Flow(); brand.Controls.Add(new Badge(34){Margin=new Padding(0,7,8,0)});
       brand.Controls.Add(LabelOf("Media Metadata\nEditor",13,White));
       rail.Controls.Add(brand,0,0); rail.Controls.Add(count,0,1);
@@ -77,11 +86,11 @@ namespace MediaMetadataEditor
       rail.Controls.Add(LabelOf("●   LOCAL PROCESSING",8,Mint),0,6);
 
       stage.Dock=DockStyle.Fill; stage.Padding=new Padding(20); stage.Margin=Padding.Empty;
-      root.Controls.Add(stage,1,0);
+      root.Controls.Add(stage,1,1);
       BuildWelcome(); BuildWork();
 
-      var inspector=Rows(White,15,32,136,31,51,36,83,-1);
-      root.Controls.Add(inspector,2,0);
+      inspector=Rows(White,15,32,136,31,51,36,83,-1);
+      root.Controls.Add(inspector,2,1);
       inspector.Controls.Add(LabelOf("FILE DETAILS",9,Muted),0,0);
       details.Dock=DockStyle.Fill; inspector.Controls.Add(details,0,1);
       inspector.Controls.Add(LabelOf("SAVE OPTIONS",9,Muted),0,2);
@@ -90,17 +99,28 @@ namespace MediaMetadataEditor
       note.Dock=DockStyle.Fill; inspector.Controls.Add(note,0,5);
       extended.CheckedChanged+=(s,e)=>{if(!loading && media!=null) trackDirty=true;};
 
-      var footer=new TableLayoutPanel{Dock=DockStyle.Fill,BackColor=White,Margin=Padding.Empty,Padding=new Padding(13,11,10,5),ColumnCount=2};
+      footer=new TableLayoutPanel{Dock=DockStyle.Fill,BackColor=White,Margin=Padding.Empty,Padding=new Padding(10,5,8,4),ColumnCount=2,RowCount=2};
       footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-      root.Controls.Add(footer,1,1); root.SetColumnSpan(footer,2);
-      var messages=Rows(White,0,25,10);
+      footer.RowStyles.Add(new RowStyle(SizeType.Percent,100)); footer.RowStyles.Add(new RowStyle(SizeType.Absolute,0));
+      root.Controls.Add(footer,1,2); root.SetColumnSpan(footer,2);
+      footerMessages=Rows(White,0,23,8); var messages=footerMessages;
       status.AutoSize=false; status.Dock=DockStyle.Fill; status.AutoEllipsis=true;
       messages.Controls.Add(status,0,0); messages.Controls.Add(progress,0,1); footer.Controls.Add(messages,0,0);
-      var actions=Flow(); actions.AutoSize=true;
+      footerActions=Flow(); var actions=footerActions; actions.AutoSize=true;
       cancel=ButtonOf("Cancel",()=>{if(busy!=null) busy.Cancel();},Canvas,Ink);
       replace=ButtonOf("Replace original…",()=>Save(true),Canvas,Ink);
       save=ButtonOf("✓  Save copy…",()=>Save(false),Teal,White);
       actions.Controls.AddRange(new Control[]{cancel,replace,save}); footer.Controls.Add(actions,1,0);
+
+      compactBar=Flow();
+      compactBar.BackColor=Navy;
+      compactBar.Padding=new Padding(9,5,2,0);
+      compactBar.Controls.Add(ButtonOf("＋  Files",ChooseFiles,Mint,Navy));
+      compactBar.Controls.Add(ButtonOf("▣  Queue",ChooseQueued,Canvas,Ink));
+      compactBar.Controls.Add(ButtonOf("⚙  FFmpeg",ChooseTools,Canvas,Ink));
+      compactBar.Controls.Add(ButtonOf("ⓘ  Details",ShowDetails,Canvas,Ink));
+      root.Controls.Add(compactBar,1,0);
+      root.SetColumnSpan(compactBar,2);
 
       BindDrop(this);
       KeyDown+=(s,e)=>{
@@ -118,8 +138,118 @@ namespace MediaMetadataEditor
           if(Ask("Cancel the current operation and close?","Operation in progress")){closing=true;busy.Cancel();}
         }else if(!closing && !Discard()) e.Cancel=true;
       };
+      AutoScaleDimensions=new SizeF(96,96);
+      AutoScaleMode=AutoScaleMode.Dpi;
+      ResumeLayout(true);
+      Shown+=(s,e)=>{FitWorkingArea();ApplyResponsiveLayout();};
+      Resize+=(s,e)=>ApplyResponsiveLayout();
+      DpiChanged+=(s,e)=>BeginInvoke(new Action(()=>{FitWorkingArea();ApplyResponsiveLayout();}));
       UpdateUI();
       if(args.Length>0) Shown+=async(s,e)=>await AddPaths(args);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern uint GetDpiForWindow(IntPtr window);
+
+    int LayoutDpi()
+    {
+      if(!IsHandleCreated)return 96;
+      try{uint dpi=GetDpiForWindow(Handle);if(dpi>0)return (int)dpi;}
+      catch(EntryPointNotFoundException){}
+      return (int)Math.Max(96,CurrentAutoScaleDimensions.Width);
+    }
+    int Pixels(int logical){return (int)Math.Round(logical*LayoutDpi()/96d);}
+
+    static void FitButtons(Control parent,int dpi)
+    {
+      foreach(Control child in parent.Controls){
+        var button=child as Button;
+        if(button!=null){
+          bool arrow=button.Text=="↑"||button.Text=="↓";
+          button.AutoSize=false;
+          button.MinimumSize=Size.Empty;
+          int height=(int)Math.Round(33*dpi/96d);
+          int width=arrow?(int)Math.Round(34*dpi/96d):
+            TextRenderer.MeasureText(button.Text,button.Font).Width+(int)Math.Round(20*dpi/96d);
+          button.Size=new Size(width,height);
+        }
+        else if(child.HasChildren)FitButtons(child,dpi);
+      }
+    }
+
+    void FitWorkingArea()
+    {
+      var available=Screen.FromControl(this).WorkingArea;
+      MinimumSize=new Size(Math.Min(Pixels(510),available.Width),Math.Min(Pixels(320),available.Height));
+      if(WindowState==FormWindowState.Normal && (Width>available.Width||Height>available.Height))
+      {
+        Size=new Size(Math.Min(Width,available.Width),Math.Min(Height,available.Height));
+        Location=new Point(Math.Max(available.Left,Math.Min(Left,available.Right-Width)),
+          Math.Max(available.Top,Math.Min(Top,available.Bottom-Height)));
+      }
+    }
+
+    void ApplyResponsiveLayout()
+    {
+      if(applyingLayout||!IsHandleCreated)return;
+      applyingLayout=true;root.SuspendLayout();footer.SuspendLayout();
+      try{
+        FitButtons(this,LayoutDpi());
+        bool showSidebar=ClientSize.Width>=Pixels(875), showInspector=ClientSize.Width>=Pixels(1120);
+        bool stacked=ClientSize.Width<Pixels(730);
+        root.ColumnStyles[0].Width=showSidebar?Pixels(218):0;
+        root.ColumnStyles[2].Width=showInspector?Pixels(232):0;
+        root.RowStyles[0].Height=showInspector?0:Pixels(46);
+        root.RowStyles[2].Height=stacked?Pixels(72):Pixels(53);
+        sidebar.Visible=showSidebar;inspector.Visible=showInspector;compactBar.Visible=!showInspector;
+        stage.Padding=new Padding(Pixels(showSidebar?20:12));
+        welcomeHeading.Text=ClientSize.Width<Pixels(620)?"Drop media here":"Drop media files here";
+        welcomeHint.Visible=ClientSize.Width>=Pixels(650)&&ClientSize.Height>=Pixels(460);
+        welcomeBadge.Visible=ClientSize.Height>=Pixels(410);
+        welcomeFormats.Visible=ClientSize.Height>=Pixels(370);
+        footer.RowStyles[0].SizeType=stacked?SizeType.Absolute:SizeType.Percent;
+        footer.RowStyles[0].Height=stacked?Pixels(23):100;
+        footer.RowStyles[1].SizeType=stacked?SizeType.Percent:SizeType.Absolute;
+        footer.RowStyles[1].Height=stacked?100:0;
+        footer.SetCellPosition(footerActions,new TableLayoutPanelCellPosition(stacked?0:1,stacked?1:0));
+        footer.SetColumnSpan(footerMessages,stacked?2:1);
+        footer.SetColumnSpan(footerActions,stacked?2:1);
+        tabs.ItemSize=new Size(Pixels(105),Pixels(36));
+        grid.RowTemplate.Height=Pixels(31); grid.ColumnHeadersHeight=Pixels(33);
+        foreach(DataGridViewRow row in grid.Rows)row.Height=Pixels(31);
+        foreach(var list in new[]{queue,subs,audio,art})list.ItemHeight=Pixels(38);
+
+      }finally{footer.ResumeLayout(true);root.ResumeLayout(true);applyingLayout=false;}
+    }
+
+    void ChooseQueued()
+    {
+      if(busy!=null||queue.Items.Count==0)return;
+      using(var dialog=Dialog("File queue",new Size(390,260))){
+        var layout=Rows(White,12,-1,42);
+        var items=new ListBox{Dock=DockStyle.Fill,DisplayMember="Value"};
+        foreach(string path in queue.Items)
+          items.Items.Add(new KeyValuePair<string,string>(path,Path.GetFileName(path)));
+        items.SelectedIndex=Math.Max(0,queue.SelectedIndex);
+        items.DoubleClick+=(s,e)=>dialog.DialogResult=DialogResult.OK;
+        layout.Controls.Add(items,0,0);DialogActions(dialog,layout,1);dialog.Controls.Add(layout);
+        if(dialog.ShowDialog(this)==DialogResult.OK&&items.SelectedIndex>=0)
+          queue.SelectedIndex=items.SelectedIndex;
+      }
+    }
+
+    void ShowDetails()
+    {
+      if(busy!=null)return;
+      using(var dialog=Dialog("File details and save options",new Size(340,260))){
+        var rows=Rows(White,12,-1,33,33,42);
+        var info=LabelOf(details.Text,10,Muted);
+        var full=new CheckBox{Text=decode.Text,Checked=decode.Checked,Enabled=decode.Enabled,AutoSize=true};
+        var extra=new CheckBox{Text=extended.Text,Checked=extended.Checked,Enabled=extended.Enabled,AutoSize=true};
+        rows.Controls.Add(info,0,0);rows.Controls.Add(full,0,1);rows.Controls.Add(extra,0,2);
+        DialogActions(dialog,rows,3);dialog.Controls.Add(rows);
+        if(dialog.ShowDialog(this)==DialogResult.OK){decode.Checked=full.Checked;extended.Checked=extra.Checked;}
+      }
     }
 
     static Label LabelOf(string text,float size,Color color)
@@ -170,11 +300,12 @@ namespace MediaMetadataEditor
       card.Paint+=(s,e)=>{using(var pen=new Pen(Color.FromArgb(170,202,202)))
         {pen.DashStyle=System.Drawing.Drawing2D.DashStyle.Dot;e.Graphics.DrawRectangle(pen,0,0,card.Width-1,card.Height-1);}};
       var content=new TableLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=1,RowCount=5,BackColor=White};
-      content.Controls.Add(new Badge(62){Anchor=AnchorStyles.None,Margin=new Padding(0,0,0,13)},0,0);
-      CenterItem(content,LabelOf("Drop media files here",20,Ink),1,3);
-      CenterItem(content,LabelOf("Edit tags, reorder subtitles, and extract artwork.",10,Muted),2,7);
+      welcomeBadge=new Badge(62){Anchor=AnchorStyles.None,Margin=new Padding(0,0,0,13)};
+      content.Controls.Add(welcomeBadge,0,0);
+      welcomeHeading=LabelOf("Drop media files here",20,Ink); CenterItem(content,welcomeHeading,1,3);
+      welcomeHint=LabelOf("Edit tags, reorder subtitles, and extract artwork.",10,Muted); CenterItem(content,welcomeHint,2,7);
       CenterItem(content,ButtonOf("Choose files…",ChooseFiles,Teal,White),3,10);
-      CenterItem(content,LabelOf("MKV   ·   MP4   ·   M4A   ·   M4B   ·   MP3",9,Muted),4,13);
+      welcomeFormats=LabelOf("MKV   ·   MP4   ·   M4A   ·   M4B   ·   MP3",9,Muted); CenterItem(content,welcomeFormats,4,13);
       card.Controls.Add(content);
       card.Layout+=(s,e)=>content.Location=new Point(Math.Max(0,(card.Width-content.Width)/2),Math.Max(0,(card.Height-content.Height)/2));
       layout.Controls.Add(card,0,2);welcome.Controls.Add(layout);stage.Controls.Add(welcome);
@@ -207,5 +338,11 @@ namespace MediaMetadataEditor
     }
   }
 }
+
+
+
+
+
+
 
 
