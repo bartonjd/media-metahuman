@@ -166,15 +166,23 @@ namespace MediaMetadataEditor
         var input=new TextBox{Text=value??"",Multiline=multiline,Dock=multiline?DockStyle.Fill:DockStyle.Top,
           AcceptsReturn=multiline,ScrollBars=multiline?ScrollBars.Vertical:ScrollBars.None};
         layout.Controls.Add(input,0,0);DialogActions(dialog,layout,1);dialog.Controls.Add(layout);
-        return dialog.ShowDialog(this)==DialogResult.OK?input.Text:null;
+        return ShowEditorDialog(dialog)==DialogResult.OK?input.Text:null;
       }
     }
     Form Dialog(string caption,Size size)
     {
       return new Form{Text=caption,ClientSize=size,StartPosition=FormStartPosition.CenterParent,Font=Font,
-        FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,BackColor=White,
-        AutoScaleDimensions=new SizeF(96,96),AutoScaleMode=AutoScaleMode.Dpi};
+        FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,BackColor=White};
     }
+    DialogResult ShowEditorDialog(Form dialog)
+    {
+      dialog.SuspendLayout();
+      dialog.AutoScaleDimensions=new SizeF(96,96);
+      dialog.AutoScaleMode=AutoScaleMode.Dpi;
+      dialog.ResumeLayout(true);
+      return dialog.ShowDialog(this);
+    }
+
     static void DialogActions(Form dialog,TableLayoutPanel layout,int row)
     {
       var actions=Flow();actions.FlowDirection=FlowDirection.RightToLeft;
@@ -186,6 +194,7 @@ namespace MediaMetadataEditor
     }
   }
 }
+
 
 
 
