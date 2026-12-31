@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Drawing;
@@ -172,7 +172,8 @@ namespace MediaMetadataEditor
     Form Dialog(string caption,Size size)
     {
       return new Form{Text=caption,ClientSize=size,StartPosition=FormStartPosition.CenterParent,Font=Font,
-        FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,BackColor=White};
+        FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,BackColor=White,
+        AutoScaleDimensions=new SizeF(96,96),AutoScaleMode=AutoScaleMode.Dpi};
     }
     static void DialogActions(Form dialog,TableLayoutPanel layout,int row)
     {
@@ -181,7 +182,11 @@ namespace MediaMetadataEditor
       var cancelEdit=ButtonOf("Cancel",()=>dialog.DialogResult=DialogResult.Cancel,Canvas,Ink);
       actions.Controls.AddRange(new Control[]{ok,cancelEdit});layout.Controls.Add(actions,0,row);
       dialog.AcceptButton=ok;dialog.CancelButton=cancelEdit;
+      dialog.Shown+=(sender,args)=>FitButtons(dialog,(int)dialog.CurrentAutoScaleDimensions.Width);
     }
   }
 }
+
+
+
 
