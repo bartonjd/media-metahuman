@@ -7,7 +7,7 @@ A portable Windows utility for editing MKV, MP4, M4A, M4B, and MP3 files. It use
 ## Getting started
 
 1. Download `MediaMetadataEditor.exe` from [Releases](../../releases/latest).
-2. Install an [FFmpeg build for Windows](https://ffmpeg.org/download.html#build-windows) with both `ffmpeg.exe` and `ffprobe.exe`. Put them on PATH or use **FFmpeg settings** to pick their folder.
+2. Open **Set up FFmpeg** and choose **Install with WinGet**. Windows asks for administrator approval, and the editor finds both tools after installation. If you already have FFmpeg, paste its `bin` folder path (including `%LOCALAPPDATA%` paths), use **Browse AppData**, or get a [Windows build](https://ffmpeg.org/download.html#build-windows).
 3. Open the editor and drop media files onto the window. Use the left-hand queue to switch files.
 
 ## Editing media
