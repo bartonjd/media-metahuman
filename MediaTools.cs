@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -85,6 +85,11 @@ namespace MediaMetadataEditor
         }
     }
 
+    internal sealed class FfmpegNotFoundException : InvalidOperationException
+    {
+        public FfmpegNotFoundException() : base("FFmpeg and FFprobe were not found together.") { }
+    }
+
     internal sealed class MediaTools
     {
         public readonly string Ffmpeg, Ffprobe;
@@ -97,13 +102,52 @@ namespace MediaMetadataEditor
 
         public MediaTools(string directory)
         {
-            var directories = (String.IsNullOrEmpty(directory) ? Enumerable.Empty<string>() : new[] { directory })
-                .Concat(new[] { AppDomain.CurrentDomain.BaseDirectory })
-                .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';').Select(p => p.Trim().Trim('"')).Where(p => p.Length > 0));
-            string found = directories.FirstOrDefault(p => File.Exists(System.IO.Path.Combine(p, "ffmpeg.exe")) && File.Exists(System.IO.Path.Combine(p, "ffprobe.exe")));
-            if (found == null) throw new InvalidOperationException("FFmpeg and FFprobe were not found together. Use the gear button to select the folder that contains both executables.");
+            string found = FindDirectory(directory);
+            if (found == null) throw new FfmpegNotFoundException();
             Ffmpeg = System.IO.Path.Combine(found, "ffmpeg.exe");
             Ffprobe = System.IO.Path.Combine(found, "ffprobe.exe");
+        }
+
+        internal static bool HasTools(string folder)
+        {
+            return !String.IsNullOrEmpty(folder) && File.Exists(Path.Combine(folder, "ffmpeg.exe")) &&
+                File.Exists(Path.Combine(folder, "ffprobe.exe"));
+        }
+
+        internal static string FindDirectory(string preferred)
+        {
+            if (HasTools(preferred)) return preferred;
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            var packageRoots = new[] { Path.Combine(programFiles, "WinGet"), Path.Combine(local, "Microsoft", "WinGet") };
+            var candidates = new[] { AppDomain.CurrentDomain.BaseDirectory }
+                .Concat(packageRoots.Select(root => Path.Combine(root, "Links")))
+                .Concat(packageRoots.SelectMany(root => PackageBins(Path.Combine(root, "Packages"), 3)))
+                .Concat(ReadPath(EnvironmentVariableTarget.Process))
+                .Concat(ReadPath(EnvironmentVariableTarget.User))
+                .Concat(ReadPath(EnvironmentVariableTarget.Machine));
+            return candidates.FirstOrDefault(HasTools);
+        }
+
+        private static IEnumerable<string> ReadPath(EnvironmentVariableTarget target)
+        {
+            return (Environment.GetEnvironmentVariable("PATH", target) ?? "").Split(';')
+                .Select(part => Environment.ExpandEnvironmentVariables(part.Trim().Trim('"')))
+                .Where(part => Path.IsPathRooted(part));
+        }
+
+        private static IEnumerable<string> PackageBins(string root, int depth)
+        {
+            string[] directories;
+            try { directories = Directory.GetDirectories(root, depth == 3 ? "Gyan.FFmpeg*" : "*"); }
+            catch (IOException) { yield break; }
+            catch (UnauthorizedAccessException) { yield break; }
+            foreach (string directory in directories)
+            {
+                yield return directory;
+                if (depth > 1)
+                    foreach (string nested in PackageBins(directory, depth - 1)) yield return nested;
+            }
         }
 
         public static string Quote(string value)
@@ -439,6 +483,9 @@ namespace MediaMetadataEditor
         }
     }
 }
+
+
+
 
 
 
