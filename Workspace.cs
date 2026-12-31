@@ -20,11 +20,12 @@ namespace MediaMetadataEditor
     };
     TabPage[] fullTabs;
     Button customTagButton;
+    TableLayoutPanel tagLayout;
     void BuildWork()
     {
       work.Dock=DockStyle.Fill;
-      var layout=Rows(Canvas,0,23,51,-1);
-      layout.Controls.Add(LabelOf("WORKSPACE",9,Muted),0,0);
+      var layout=Rows(Canvas,0,0,46,-1);
+      
       title.Dock=DockStyle.Fill;title.AutoEllipsis=true;layout.Controls.Add(title,0,1);
       tabs.Dock=DockStyle.Fill;tabs.DrawMode=TabDrawMode.OwnerDrawFixed;tabs.SizeMode=TabSizeMode.Fixed;tabs.ItemSize=new Size(105,36);
       tabs.DrawItem+=(s,e)=>{
@@ -37,17 +38,17 @@ namespace MediaMetadataEditor
       };
       tabs.SelectedIndexChanged+=(s,e)=>{tabs.Invalidate();RefreshCover();};
       var tagPage=Page("≡  Tags");
-      var tagLayout=Rows(White,0,43,-1,38);
+      tagLayout=Rows(White,0,43,-1,38);
       var tools=Flow();
       fields.Width=123;fields.DropDownStyle=ComboBoxStyle.DropDownList;fields.Margin=new Padding(0,5,10,0);
       fields.Items.AddRange(new object[]{"Common","Audiobook","Movie & TV","Music","All tags"});fields.SelectedIndex=0;
       fields.SelectedIndexChanged+=(s,e)=>{if(!loading)FillGrid();};
       tools.Controls.Add(fields);
       customTagButton=ButtonOf("＋  Custom tag",CustomTag,Canvas,Ink); tools.Controls.Add(customTagButton);
-      tools.Controls.Add(ButtonOf("↶  Reset tags",()=>{grid.EndEdit();changes.Clear();FillGrid();},Canvas,Ink));
+      tools.Controls.Add(ButtonOf("⟲  Reset tags",()=>{grid.EndEdit();changes.Clear();FillGrid();RefreshTitle();},Canvas,Ink));
       tagLayout.Controls.Add(tools,0,0);
       SetupGrid();tagLayout.Controls.Add(grid,0,1);
-      var note=LabelOf("Double-click a value to edit. Clear a value to remove its tag.",9,Muted);
+      var note=LabelOf("Click a value to edit. Clear a value to remove its tag.",9,Muted);
       note.Margin=new Padding(0,8,0,0);tagLayout.Controls.Add(note,0,2);tagPage.Controls.Add(tagLayout);
       TrackPage("▤  Subtitles",subs,"Drop subtitle files here. Drag rows or use ↑ and ↓ to reorder.",
         ButtonOf("＋  Add",ChooseSubtitles,Teal,White),
@@ -81,15 +82,15 @@ namespace MediaMetadataEditor
     readonly PictureBox coverView=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Canvas,Margin=Padding.Empty};
     readonly Label coverHint=LabelOf("",10,Muted);
     TableLayoutPanel coverLayout;
-    Button changeCover,exportCover;
+    Button changeCover,exportCover,removeCover;
     CancellationTokenSource coverLoad;
     Track displayedCover;
     bool updatingArt;
 
     void SizeTabs()
     {
-      int side=ClientSize.Width<Pixels(650)?94:118;
-      int height=Math.Max(46,Math.Min(102,(int)((ClientSize.Height- Pixels(247))*48.0/LayoutDpi())));
+      int side=ClientSize.Width<Pixels(650)?64:80;
+      int height=Math.Max(46,Math.Min(80,(int)((ClientSize.Height- Pixels(247))*48.0/LayoutDpi())));
       tabs.ItemSize=advanced?new Size(Pixels(105),Pixels(36)):new Size(Pixels(height),Pixels(side));
     }
 
@@ -103,38 +104,12 @@ namespace MediaMetadataEditor
       g.SmoothingMode=SmoothingMode.AntiAlias;
       using(var background=new SolidBrush(Canvas))g.FillRectangle(background,e.Bounds);
       using(var tile=Rounded(area,Pixels(13)))
-      using(var fill=new SolidBrush(active?Mint:Color.FromArgb(230,241,241)))
+      using(var fill=new SolidBrush(active?White:Canvas))
         g.FillPath(fill,tile);
-      int icon=Math.Min(Pixels(46),Math.Max(0,area.Height-Pixels(34)));
-      if(icon>=Pixels(15)){
-        g.TranslateTransform(area.Left+(area.Width-icon)/2f,area.Top+Pixels(5));
-        g.ScaleTransform(icon/48f,icon/48f);
-        using(var outline=new Pen(Navy,3){LineJoin=LineJoin.Round,StartCap=LineCap.Round,EndCap=LineCap.Round})
-        using(var accent=new SolidBrush(Color.FromArgb(255,185,98))){
-          if(e.Index==0){
-            var points=new[]{new Point(5,9),new Point(25,6),new Point(44,25),new Point(25,44),new Point(6,25)};
-            g.FillPolygon(accent,points);
-            g.DrawPolygon(outline,points);
-            g.FillEllipse(Brushes.White,11,12,8,8);
-            g.DrawEllipse(outline,11,12,8,8);
-            g.DrawLine(outline,22,28,29,21);
-            g.DrawLine(outline,27,33,34,26);
-          }else{
-            using(var frame=Rounded(new Rectangle(4,6,40,36),6)){
-              g.FillPath(Brushes.White,frame);
-              g.DrawPath(outline,frame);
-            }
-            g.FillEllipse(accent,28,11,10,10);
-            var hills=new[]{new Point(9,35),new Point(19,21),new Point(27,31),new Point(33,26),new Point(39,35)};
-            g.DrawLines(outline,hills);
-          }
-        }
-      }
+      int icon=Math.Min(Pixels(44),Math.Min(area.Width,area.Height)-Pixels(10));
+      if(icon>0)DrawIcon(g,e.Index,new Rectangle(area.Left+(area.Width-icon)/2,area.Top+(area.Height-icon)/2,icon,icon));
+      if(active)using(var pen=new Pen(Teal,Pixels(2)))using(var edge=Rounded(area,Pixels(13)))g.DrawPath(pen,edge);
       g.Restore(state);
-      var label=new Rectangle(area.Left,area.Top+(icon>=Pixels(15)?icon+Pixels(5):0),area.Width,area.Height-(icon>=Pixels(15)?icon+Pixels(5):0));
-      using(var bold=new Font("Segoe UI Black",area.Width<Pixels(100)?10:11,FontStyle.Bold))
-        TextRenderer.DrawText(g,tabs.TabPages[e.Index].Text,bold,label,Navy,
-          TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding);
       if(active&&tabs.Focused)ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(area,-3,-3));
     }
 
@@ -160,10 +135,28 @@ namespace MediaMetadataEditor
       var actions=Flow();
       changeCover=ButtonOf("＋  Add cover…",ChooseArtwork,Teal,White);
       exportCover=ButtonOf("⇩  Extract…",()=>Extract(art),Canvas,Ink);
-      actions.Controls.AddRange(new Control[]{changeCover,exportCover});
+      removeCover=ButtonOf("−  Remove",RemoveCover,Color.MistyRose,Color.DarkRed);
+      actions.WrapContents=true;
+      actions.Controls.AddRange(new Control[]{changeCover,exportCover,removeCover});
+      actions.Layout+=(s,e)=>{
+        int h=actions.GetPreferredSize(new Size(Math.Max(1,actions.ClientSize.Width),0)).Height;
+        int wanted=Math.Max(Pixels(44),h);
+        if(coverLayout.RowStyles[3].Height!=wanted)coverLayout.RowStyles[3].Height=wanted;
+      };
       coverLayout.Controls.Add(actions,0,3);
       page.Controls.Add(coverLayout);
       FormClosed+=(s,e)=>ClearPreview();
+    }
+
+    void RemoveCover()
+    {
+      var selected=art.SelectedItem as Track;
+      if(busy!=null||media==null||selected==null)return;
+      if(!Ask("Remove the selected cover art? This change will apply when you save.","Remove cover art"))return;
+      media.Tracks.Remove(selected);
+      trackDirty=true;
+      ShowTracks();
+      status.Text="Cover removed. Save to apply.";
     }
 
     void ClearPreview()
@@ -185,7 +178,7 @@ namespace MediaMetadataEditor
       }
       if(selected!=null&&selected==displayedCover)return;
       ClearPreview();
-      exportCover.Enabled=selected!=null;
+      removeCover.Enabled=exportCover.Enabled=selected!=null;
       changeCover.Text=selected==null?"＋  Add cover…":"↻  Replace…";
       FitButtons(coverLayout,LayoutDpi());
       coverHint.Text=selected==null?"Drop a JPG or PNG here to add a cover.":"Loading cover…";
@@ -247,8 +240,17 @@ namespace MediaMetadataEditor
       if(advanced)tabs.TabPages.AddRange(fullTabs);
       else tabs.TabPages.AddRange(new[]{fullTabs[0],fullTabs[3]});
       tabs.SelectedTab=current!=null&&tabs.TabPages.Contains(current)?current:fullTabs[0];
+      tagLayout.RowStyles[0].Height=advanced?Pixels(43):0;
       fields.Visible=customTagButton.Visible=replace.Visible=advanced;
-      mode.Text=advanced?"✦  Simple mode":"✦  Advanced";
+      ((HarborButton)mode).Advanced=advanced;
+      mode.AccessibleName=advanced?"Advanced mode. Switch to Simple":"Simple mode. Switch to Advanced";
+      mode.Invalidate();
+      fullTabs[0].Padding=advanced?new Padding(Pixels(11)):Padding.Empty;
+      tabs.ShowToolTips=true;
+      fullTabs[0].ToolTipText="Edit metadata";
+      fullTabs[3].ToolTipText="Cover art";
+      openButton.Text=advanced?"＋  Files":"▰  Open";
+      chooseButton.Text=advanced?"＋  Add files…":"▰  Open file…";
       if(media!=null)FillGrid();
       ApplyResponsiveLayout();
       UpdateUI();
@@ -273,15 +275,54 @@ namespace MediaMetadataEditor
         DrawRow(e,list,icon+text+(track.Removed?"    ·    pending removal":""),false);
       };
       layout.Controls.Add(list,0,1);
-      var actions=Flow();actions.Controls.AddRange(buttons);layout.Controls.Add(actions,0,2);
+      var actions=Flow();actions.WrapContents=true;actions.Controls.AddRange(buttons);layout.Controls.Add(actions,0,2);
+      actions.Layout+=(s,e)=>{
+        int height=Math.Max(Pixels(42),actions.GetPreferredSize(new Size(Math.Max(1,actions.Width),0)).Height);
+        if(layout.RowStyles[2].Height!=height)layout.RowStyles[2].Height=height;
+      };
       page.Controls.Add(layout);
     }
+    void FitFieldNames()
+    {
+      if(loading||grid.Columns.Count<2||grid.ClientSize.Width<Pixels(100))return;
+      int desired=Pixels(164);
+      foreach(DataGridViewRow row in grid.Rows)
+        desired=Math.Max(desired,TextRenderer.MeasureText(Convert.ToString(row.Cells[0].Value),grid.Font,
+          Size.Empty,TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine).Width+Pixels(24));
+      int available=grid.ClientSize.Width-SystemInformation.VerticalScrollBarWidth-Pixels(122);
+      grid.Columns[0].Width=Math.Min(desired,Math.Max(Pixels(88),available));
+    }
+
+    // Decode exactly once for display. Preserve the storage convention per field.
+    static string DisplayValue(string raw)
+    {
+      return System.Net.WebUtility.HtmlDecode(raw??"");
+    }
+    static string StoredValue(string original,string edited)
+    {
+      return DisplayValue(original)==(original??"")?edited:System.Net.WebUtility.HtmlEncode(edited);
+    }
+
     void SetupGrid()
     {
       grid.Dock=DockStyle.Fill;grid.BackgroundColor=White;grid.BorderStyle=BorderStyle.None;
       grid.GridColor=Color.FromArgb(216,228,229);grid.CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal;
       grid.ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.None;grid.EnableHeadersVisualStyles=false;
-      grid.ColumnHeadersDefaultCellStyle.BackColor=Canvas;grid.ColumnHeadersDefaultCellStyle.ForeColor=Muted;
+      grid.Margin=Padding.Empty;
+      grid.ColumnHeadersDefaultCellStyle.BackColor=Navy;
+      grid.ColumnHeadersDefaultCellStyle.ForeColor=White;
+      grid.ColumnHeadersDefaultCellStyle.SelectionForeColor=White;
+      grid.ColumnHeadersDefaultCellStyle.Font=new Font("Segoe UI",11,FontStyle.Bold);
+      grid.ColumnHeadersDefaultCellStyle.Padding=new Padding(5,0,5,0);
+      grid.SizeChanged+=(s,e)=>FitFieldNames();
+      grid.ShowCellToolTips=true;
+      grid.CellToolTipTextNeeded+=(s,e)=>{
+        if(e.RowIndex<0||e.ColumnIndex<0)return;
+        var cell=grid.Rows[e.RowIndex].Cells[e.ColumnIndex];
+        string value=Convert.ToString(cell.Value);
+        if(value.Length>0&&(value.Contains("\n")||TextRenderer.MeasureText(value,grid.Font).Width+Pixels(16)>cell.Size.Width))
+          e.ToolTipText=value;
+      };
       grid.RowTemplate.Height=31;grid.ColumnHeadersHeight=33;
       grid.DefaultCellStyle.Padding=new Padding(5,0,5,0);
       grid.DefaultCellStyle.SelectionBackColor=Color.FromArgb(218,248,240);grid.DefaultCellStyle.SelectionForeColor=Ink;
@@ -294,7 +335,7 @@ namespace MediaMetadataEditor
         if(loading||media==null||e.RowIndex<0||e.ColumnIndex!=1)return;
         var row=grid.Rows[e.RowIndex];SetTag((string)row.Tag,Convert.ToString(row.Cells[1].Value));
       };
-      grid.CellDoubleClick+=(s,e)=>{
+      grid.CellClick+=(s,e)=>{
         if(e.RowIndex<0||e.ColumnIndex!=1)return;
         grid.EndEdit();
         var row=grid.Rows[e.RowIndex];
@@ -318,16 +359,16 @@ namespace MediaMetadataEditor
       foreach(var field in keys){
         string value;
         if(!changes.TryGetValue(field.Key,out value))media.Tags.TryGetValue(field.Key,out value);
-        int row=grid.Rows.Add(field.Value,value??"");
+        int row=grid.Rows.Add(field.Value,DisplayValue(value));
         grid.Rows[row].Tag=field.Key;
         if(field.Key=="media_type")grid.Rows[row].Cells[1].ToolTipText="MP4 examples: 2 audiobook, 6 music video, 9 movie, 10 TV show.";
       }
-      loading=false;
+      loading=false;FitFieldNames();
     }
     void SetTag(string key,string value)
     {
       string old;media.Tags.TryGetValue(key,out old);value=value??"";
-      if((old??"")==value)changes.Remove(key);else changes[key]=value;
+      if(DisplayValue(old)==value)changes.Remove(key);else changes[key]=StoredValue(old,value);if(key.Equals("title",StringComparison.OrdinalIgnoreCase))RefreshTitle();
     }
     void CustomTag()
     {
@@ -338,12 +379,13 @@ namespace MediaMetadataEditor
       key=key.Trim();
       if(key.IndexOfAny(new[]{'=', '\r', '\n', '\0'})>=0){Notice("Use a key without equals signs or line breaks.");return;}
       string before;if(!changes.TryGetValue(key,out before))media.Tags.TryGetValue(key,out before);
-      string after=EditText(key,before??"",true);if(after==null)return;
+      string after=EditText(key,DisplayValue(before),true);if(after==null)return;
       SetTag(key,after);fields.SelectedIndex=4;FillGrid();
     }
     string EditText(string caption,string value,bool multiline)
     {
-      using(var dialog=Dialog(caption,new Size(425,multiline?225:104))){
+      using(var dialog=Dialog(caption,new Size(multiline?520:425,multiline?290:104))){
+        if(multiline){dialog.FormBorderStyle=FormBorderStyle.Sizable;dialog.MaximizeBox=true;}
         var layout=Rows(White,12,-1,42);
         var input=new TextBox{Text=value??"",Multiline=multiline,Dock=multiline?DockStyle.Fill:DockStyle.Top,
           AcceptsReturn=multiline,ScrollBars=multiline?ScrollBars.Vertical:ScrollBars.None};

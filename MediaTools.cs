@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -284,13 +284,21 @@ namespace MediaMetadataEditor
             return "mp4";
         }
 
+        static string OutputCodec(Track track, string output, string input)
+        {
+            if (track.Kind != "audio") return track.Codec;
+            if (Muxer(output) == "mp3") return "mp3";
+            if (IsMp4(output) && !IsMp4(input) && track.Codec == "mp3") return "aac";
+            return track.Codec;
+        }
+
         internal static List<string> RemuxArguments(Media media, IList<Track> subtitles, Dictionary<string, string> changes, bool extended, string temp, IDictionary<Track, string> covers, out List<Track> plan)
         {
             plan = media.Tracks.Where(t => !t.Removed && t.Kind != "subtitle").Concat(subtitles).ToList();
             var args = new List<string> { "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n", "-i", media.Path };
             if (plan.Count == 0 || !plan.Any(t => t.Kind == "audio" || (t.Kind == "video" && !t.Cover)))
                 throw new InvalidOperationException("Keep at least one playable audio or video track.");
-            bool mp4 = IsMp4(media.Path);
+            bool mp4 = IsMp4(temp);
             var mapped = plan.Where(t => !t.ChapterCarrier && !covers.ContainsKey(t)).ToList();
             foreach (var track in mapped.Where(t => t.External != null)) args.AddRange(new[] { "-i", track.External });
             int input = 0;
@@ -302,7 +310,12 @@ namespace MediaMetadataEditor
                 var track = mapped[i];
                 if (track.Kind == "audio" || track.Kind == "subtitle" || track.Kind == "video")
                     args.AddRange(new[] { "-disposition:" + i, track.Flags.Length == 0 ? "0" : String.Join("+", track.Flags) });
-                if (track.ArtworkSource != null && Muxer(media.Path) == "mp3")
+                string codec = OutputCodec(track, temp, media.Path);
+                if (track.Kind == "audio" && codec == "aac" && codec != track.Codec)
+                    args.AddRange(new[] { "-c:" + i, "aac", "-b:" + i, "192k" });
+                if (track.Kind == "audio" && codec == "mp3" && track.Codec != codec)
+                    args.AddRange(new[] { "-c:" + i, "libmp3lame", "-q:" + i, "2" });
+                if (track.Cover && Muxer(temp) == "mp3")
                     args.AddRange(new[] { "-metadata:s:" + i, "title=Cover", "-metadata:s:" + i, "comment=Cover (front)" });
                 if (track.Kind != "subtitle") continue;
                 if (mp4 && track.External != null && track.Codec != "mov_text") args.AddRange(new[] { "-c:" + i, "mov_text" });
@@ -312,17 +325,17 @@ namespace MediaMetadataEditor
             foreach (var change in changes)
                 if (!mp4 || NativeMp4Tags.Contains(change.Key)) args.AddRange(new[] { "-metadata", change.Key + "=" + change.Value });
             if (mp4 && !extended) args.AddRange(new[] { "-movflags", "+faststart" });
-            string extension = System.IO.Path.GetExtension(media.Path).ToLowerInvariant();
+            string extension = System.IO.Path.GetExtension(temp).ToLowerInvariant();
             if (extension == ".m4a" || extension == ".m4b") args.AddRange(new[] { "-brand", extension == ".m4a" ? "M4A " : "M4B " });
             int attachmentIndex = mapped.Count(t => t.Kind == "attachment");
             foreach (var cover in covers)
             {
                 string name = String.IsNullOrWhiteSpace(cover.Key.AttachmentName) ? "cover" + System.IO.Path.GetExtension(cover.Value) : cover.Key.AttachmentName;
                 string selector = "-metadata:s:t:" + attachmentIndex++;
-                args.AddRange(new[] { "-attach", cover.Value, selector, "filename=" + name, selector, "mimetype=" + cover.Key.Mime });
+                args.AddRange(new[] { "-attach", cover.Value, selector, "filename=" + name, selector, "mimetype=" + (String.IsNullOrEmpty(cover.Key.Mime) ? (cover.Key.Codec=="mjpeg"?"image/jpeg":"image/"+cover.Key.Codec) : cover.Key.Mime) });
             }
-            if (Muxer(media.Path) == "mp3") args.AddRange(new[] { "-id3v2_version", "4" });
-            args.AddRange(new[] { "-copy_unknown", "-f", Muxer(media.Path), temp });
+            if (Muxer(temp) == "mp3") args.AddRange(new[] { "-id3v2_version", "4" });
+            args.AddRange(new[] { "-copy_unknown", "-f", Muxer(temp), temp });
             return args;
         }
 
@@ -339,7 +352,7 @@ namespace MediaMetadataEditor
                     var newCovers = media.Tracks.Where(t => t.ArtworkSource != null && !t.Removed).ToArray();
                     foreach (var cover in newCovers) AssertUnchanged(cover.ArtworkSource);
                     List<Track> plan;
-                    if (Muxer(media.Path) == "matroska")
+                    if (Muxer(temp) == "matroska")
                     {
                         foreach (var cover in media.Tracks.Where(t => t.Cover && t.Kind == "video" && !t.Removed))
                         {
@@ -357,7 +370,7 @@ namespace MediaMetadataEditor
                     var args = RemuxArguments(media, subtitles, changes, extended, temp, covers, out plan);
                     status("Writing media to a temporary file…");
                     Run(Ffmpeg, args, cancel);
-                    if (extended && IsMp4(media.Path)) Mp4Metadata.Append(temp, media.Tags, changes);
+                    if (extended && IsMp4(temp)) Mp4Metadata.Append(temp, media.Tags, changes);
                     status("Checking output streams, packet counts and chapters…");
                     var result = Probe(temp, true, cancel);
                     var source = Probe(media.Path, true, cancel);
@@ -451,7 +464,7 @@ namespace MediaMetadataEditor
 
         internal static void Verify(Media media, Media source, Media result, List<Track> plan, Dictionary<string, string> changes)
         {
-            bool mp4 = IsMp4(media.Path);
+            bool mp4 = IsMp4(result.Path);
             var actual = result.Tracks.Where(t => !t.ChapterCarrier).ToList();
             var expected = plan.Where(t => !t.ChapterCarrier).ToList();
             if (result.Length == 0 || result.Chapters != media.Chapters || actual.Count != expected.Count)
@@ -466,12 +479,12 @@ namespace MediaMetadataEditor
                 {
                     var track = wanted[i];
                     var written = found[i];
-                    string codec = mp4 && track.Kind == "subtitle" && track.External != null ? "mov_text" : track.Codec;
+                    string codec = mp4 && track.Kind == "subtitle" && track.External != null ? "mov_text" : OutputCodec(track, result.Path, media.Path);
                     if (track.Kind != "attachment" && codec != written.Codec)
                         throw new InvalidOperationException("Unexpected codec in output: " + written.Codec + " (expected " + codec + ").");
                     var original = track.External == null ? source.Tracks.First(t => t.Index == track.Index) : track;
                     if (!track.Cover && (track.Kind == "audio" || track.Kind == "video" || (track.Kind == "subtitle" && !mp4)) &&
-                        original.Packets >= 0 && original.Packets != written.Packets)
+                        codec == track.Codec && original.Packets >= 0 && original.Packets != written.Packets)
                         throw new InvalidOperationException("Packet count changed for " + kind + " track " + (i + 1) + ".");
                     if (track.Kind == "subtitle" && !String.IsNullOrWhiteSpace(track.Name) && track.Name != written.Name)
                         throw new InvalidOperationException("The subtitle title did not round-trip: " + track.Name);
@@ -542,7 +555,6 @@ namespace MediaMetadataEditor
         }
     }
 }
-
 
 
 

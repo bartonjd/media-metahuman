@@ -99,7 +99,7 @@ namespace MediaMetadataEditor
         extended.Checked=MediaTools.IsMp4(path)&&media.Tags.Keys.Any(Mp4Metadata.IsExtendedKey);
         string ext=Path.GetExtension(path).ToLowerInvariant();
         fields.SelectedIndex=ext==".m4b"?1:ext==".mp3"||ext==".m4a"?3:0;
-        loading=false;FillGrid();ShowTracks();SelectQueue();status.Text="Ready";
+        loading=false;FillGrid();ShowTracks();SelectQueue();status.Text="";
       });
       if(!success)SelectQueue();
     }
@@ -270,17 +270,25 @@ namespace MediaMetadataEditor
       }
       return false;
     }
+    void RefreshTitle(){
+      if(media==null)return;
+      string value;
+      if(!changes.TryGetValue("title",out value))media.Tags.TryGetValue("title",out value);
+      value=DisplayValue(value);
+      title.Text=String.IsNullOrWhiteSpace(value)?Path.GetFileNameWithoutExtension(media.Path):
+        MediaTools.MediaExtensions.Any(ext=>value.EndsWith(ext,StringComparison.OrdinalIgnoreCase))?value.Substring(0,value.LastIndexOf('.')):value;
+    }
     void UpdateUI()
     {
       bool ready=media!=null,running=busy!=null;
-      welcome.Visible=!ready;work.Visible=ready;
+      if(resetButton.Visible!=ready){resetButton.Visible=ready;ApplyResponsiveLayout();}resetButton.Enabled=openButton.Enabled=!running;welcome.Visible=!ready;work.Visible=ready;
       if(ready)work.BringToFront();else welcome.BringToFront();
       work.Enabled=queue.Enabled=configure.Enabled=add.Enabled=!running;
       save.Enabled=replace.Enabled=decode.Enabled=ready&&!running;
       extended.Enabled=ready&&!running&&MediaTools.IsMp4(media.Path);
       cancel.Visible=progress.Visible=running;count.Text="FILES   /   "+queue.Items.Count;
       if(!ready){ClearPreview();details.Text="Open a media file.";return;}
-      title.Text=Path.GetFileName(media.Path);
+      RefreshTitle();
       string duration=media.Duration>0&&media.Duration<TimeSpan.MaxValue.TotalSeconds?
         FormatDuration(TimeSpan.FromSeconds(media.Duration)):"Duration unavailable";
       string size=media.Length>=1073741824?(media.Length/1073741824d).ToString("0.0")+" GB":
@@ -438,21 +446,57 @@ namespace MediaMetadataEditor
         default:return track.Cover?".bin":".mks";
       }
     }
+    string CopyDestination()
+    {
+      string original=Path.GetExtension(media.Path).ToLowerInvariant();
+      var formats=new List<string>{original};
+      var active=media.Tracks.Where(t=>!t.Removed&&!t.Cover&&!t.ChapterCarrier&&t.Kind!="subtitle").ToArray();
+      bool audio=active.Length>0&&active.All(t=>t.Kind=="audio")&&order.Count==0;
+      if(MediaTools.IsMp4(media.Path)||original==".mp3"){
+        if(audio){
+          formats.AddRange(new[]{".m4a",".m4b",".mp4"});
+          if(active.Length==1)formats.Add(".mp3");
+        }
+        if(order.Count==0)formats.Add(".mkv");
+      }else if(order.Count==0&&active.All(t=>t.Kind=="audio"?new[]{"aac","mp3","alac"}.Contains(t.Codec):
+        t.Kind=="video"&&new[]{"h264","hevc","av1"}.Contains(t.Codec))){
+        formats.Add(".mp4");
+        if(audio){
+          formats.AddRange(new[]{".m4a",".m4b"});
+          if(active.Length==1)formats.Add(".mp3");
+        }
+      }
+      formats=formats.Distinct().ToList();
+      using(var dialog=new SaveFileDialog{Title="Save a verified copy",InitialDirectory=Path.GetDirectoryName(media.Path),
+        FileName=Path.GetFileNameWithoutExtension(media.Path)+".edited"+original,
+        Filter=String.Join("|",formats.Select(f=>f.Substring(1).ToUpperInvariant()+(f==original?" (original format)":"")+"|*"+f)),
+        AddExtension=true,OverwritePrompt=false}){
+        if(dialog.ShowDialog(this)!=DialogResult.OK)return null;
+        string ext=formats[dialog.FilterIndex-1];
+        string output=Path.ChangeExtension(dialog.FileName,ext);
+        if(!String.Equals(output,dialog.FileName,StringComparison.OrdinalIgnoreCase)&&!Ask("Save as "+Path.GetFileName(output)+" using the selected format?","Confirm filename"))return null;
+        if(File.Exists(output)){Notice("Choose a new filename to keep existing files safe.");return null;}
+        if(ext!=original){
+          bool encode=active.Any(t=>t.Kind=="audio"&&(ext==".mp3"?t.Codec!="mp3":MediaTools.IsMp4(output)&&!MediaTools.IsMp4(media.Path)&&t.Codec=="mp3"));
+          if(!Ask((encode?"Audio will be re-encoded to "+(ext==".mp3"?"MP3":"AAC")+". This can reduce quality. ":"Audio and video will be copied without re-encoding. ")+
+            "Some tags may not transfer between formats. Continue?","Save as "+ext.Substring(1).ToUpperInvariant()))return null;
+        }
+        return output;
+      }
+    }
+
     async void Save(bool overwrite)
     {
       if(media==null||busy!=null)return;
       grid.EndEdit();var source=media;
       string path=source.Path;
-      string ext=Path.GetExtension(path);
-      bool mp4=MediaTools.IsMp4(path),extra=mp4&&extended.Checked;
+      if(!overwrite){path=CopyDestination();if(path==null)return;} bool mp4=MediaTools.IsMp4(path),extra=mp4&&extended.Checked;
       if(mp4&&!extra&&changes.Keys.Any(k=>!MediaTools.NativeMp4Tags.Contains(k))){
         if(!Ask("Some edited fields need extended MP4 tags. Save using mdta tags? Some players only display traditional tags.","Extended MP4 tags"))return;
         extra=true;
       }
       if(overwrite){
         if(!Ask("Replace the original after verification? A backup will be kept in the same folder.","Replace original"))return;
-      }else{
-        path=Destination(Path.GetFileNameWithoutExtension(path)+".edited",ext,"Save verified copy");if(path==null)return;
       }
       var edits=new Dictionary<string,string>(changes,StringComparer.OrdinalIgnoreCase);
       var tracks=order.ToArray();bool full=decode.Checked;
