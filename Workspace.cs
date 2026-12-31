@@ -1,5 +1,8 @@
-using System;
+﻿using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Drawing;
 using System.Windows.Forms;
@@ -25,13 +28,14 @@ namespace MediaMetadataEditor
       title.Dock=DockStyle.Fill;title.AutoEllipsis=true;layout.Controls.Add(title,0,1);
       tabs.Dock=DockStyle.Fill;tabs.DrawMode=TabDrawMode.OwnerDrawFixed;tabs.SizeMode=TabSizeMode.Fixed;tabs.ItemSize=new Size(105,36);
       tabs.DrawItem+=(s,e)=>{
+        if(!advanced){DrawSimpleTab(e);return;}
         bool chosen=e.Index==tabs.SelectedIndex;
         using(var brush=new SolidBrush(chosen?White:Canvas))e.Graphics.FillRectangle(brush,e.Bounds);
         TextRenderer.DrawText(e.Graphics,tabs.TabPages[e.Index].Text,Font,e.Bounds,chosen?Teal:Muted,
           TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
         if(chosen)using(var brush=new SolidBrush(Mint))e.Graphics.FillRectangle(brush,e.Bounds.X+5,e.Bounds.Bottom-3,e.Bounds.Width-10,3);
       };
-      tabs.SelectedIndexChanged+=(s,e)=>tabs.Invalidate();
+      tabs.SelectedIndexChanged+=(s,e)=>{tabs.Invalidate();RefreshCover();};
       var tagPage=Page("≡  Tags");
       var tagLayout=Rows(White,0,43,-1,38);
       var tools=Flow();
@@ -54,9 +58,7 @@ namespace MediaMetadataEditor
         ButtonOf("−  Remove",RemoveSubtitle,Canvas,Ink));
       TrackPage("♫  Audio",audio,"Select an audio track to remove or restore it before saving.",
         ButtonOf("−  Remove / restore",ToggleAudio,Canvas,Ink));
-      TrackPage("▧  Artwork",art,"Drop a JPG or PNG here to add or replace cover art.",
-        ButtonOf("＋  Add cover…",ChooseArtwork,Teal,White),
-        ButtonOf("⇩  Extract artwork",()=>Extract(art),Canvas,Ink));
+      BuildArtwork();
       subs.MouseDown+=(s,e)=>{drag=subs.IndexFromPoint(e.Location);dragY=e.Y;};
       subs.MouseMove+=(s,e)=>{
         if(busy!=null||e.Button!=MouseButtons.Left||drag<0||Math.Abs(e.Y-dragY)<5)return;
@@ -76,6 +78,159 @@ namespace MediaMetadataEditor
       fullTabs=tabs.TabPages.Cast<TabPage>().ToArray();
       layout.Controls.Add(tabs,0,2);work.Controls.Add(layout);stage.Controls.Add(work);
     }
+    readonly PictureBox coverView=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Canvas,Margin=Padding.Empty};
+    readonly Label coverHint=LabelOf("",10,Muted);
+    TableLayoutPanel coverLayout;
+    Button changeCover,exportCover;
+    CancellationTokenSource coverLoad;
+    Track displayedCover;
+    bool updatingArt;
+
+    void SizeTabs()
+    {
+      int side=ClientSize.Width<Pixels(650)?94:118;
+      int height=Math.Max(46,Math.Min(102,(int)((ClientSize.Height- Pixels(247))*48.0/LayoutDpi())));
+      tabs.ItemSize=advanced?new Size(Pixels(105),Pixels(36)):new Size(Pixels(height),Pixels(side));
+    }
+
+    void DrawSimpleTab(DrawItemEventArgs e)
+    {
+      if(e.Index<0||e.Index>=tabs.TabCount)return;
+      bool active=e.Index==tabs.SelectedIndex;
+      var area=Rectangle.Inflate(e.Bounds,-Pixels(3),-Pixels(3));
+      var g=e.Graphics;
+      var state=g.Save();
+      g.SmoothingMode=SmoothingMode.AntiAlias;
+      using(var background=new SolidBrush(Canvas))g.FillRectangle(background,e.Bounds);
+      using(var tile=Rounded(area,Pixels(13)))
+      using(var fill=new SolidBrush(active?Mint:Color.FromArgb(230,241,241)))
+        g.FillPath(fill,tile);
+      int icon=Math.Min(Pixels(46),Math.Max(0,area.Height-Pixels(34)));
+      if(icon>=Pixels(15)){
+        g.TranslateTransform(area.Left+(area.Width-icon)/2f,area.Top+Pixels(5));
+        g.ScaleTransform(icon/48f,icon/48f);
+        using(var outline=new Pen(Navy,3){LineJoin=LineJoin.Round,StartCap=LineCap.Round,EndCap=LineCap.Round})
+        using(var accent=new SolidBrush(Color.FromArgb(255,185,98))){
+          if(e.Index==0){
+            var points=new[]{new Point(5,9),new Point(25,6),new Point(44,25),new Point(25,44),new Point(6,25)};
+            g.FillPolygon(accent,points);
+            g.DrawPolygon(outline,points);
+            g.FillEllipse(Brushes.White,11,12,8,8);
+            g.DrawEllipse(outline,11,12,8,8);
+            g.DrawLine(outline,22,28,29,21);
+            g.DrawLine(outline,27,33,34,26);
+          }else{
+            using(var frame=Rounded(new Rectangle(4,6,40,36),6)){
+              g.FillPath(Brushes.White,frame);
+              g.DrawPath(outline,frame);
+            }
+            g.FillEllipse(accent,28,11,10,10);
+            var hills=new[]{new Point(9,35),new Point(19,21),new Point(27,31),new Point(33,26),new Point(39,35)};
+            g.DrawLines(outline,hills);
+          }
+        }
+      }
+      g.Restore(state);
+      var label=new Rectangle(area.Left,area.Top+(icon>=Pixels(15)?icon+Pixels(5):0),area.Width,area.Height-(icon>=Pixels(15)?icon+Pixels(5):0));
+      using(var bold=new Font("Segoe UI Black",area.Width<Pixels(100)?10:11,FontStyle.Bold))
+        TextRenderer.DrawText(g,tabs.TabPages[e.Index].Text,bold,label,Navy,
+          TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding);
+      if(active&&tabs.Focused)ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(area,-3,-3));
+    }
+
+    void BuildArtwork()
+    {
+      var page=Page("▧  Artwork");
+      coverLayout=Rows(White,0,30,0,-1,44);
+      coverHint.Dock=DockStyle.Fill;
+      coverHint.AutoSize=false;
+      coverHint.AutoEllipsis=true;
+      coverLayout.Controls.Add(coverHint,0,0);
+      ListStyle(art,Canvas);
+      art.DrawItem+=(s,e)=>{
+        if(e.Index<0)return;
+        var track=(Track)art.Items[e.Index];
+        DrawRow(e,art,"▧   "+(e.Index+1)+"    "+(String.IsNullOrWhiteSpace(track.Name)?"Embedded cover":track.Name),false);
+      };
+      art.SelectedIndexChanged+=(s,e)=>RefreshCover();
+      coverLayout.Controls.Add(art,0,1);
+      coverLayout.Controls.Add(coverView,0,2);
+      coverView.Cursor=Cursors.Hand;
+      coverView.Click+=(s,e)=>ChooseArtwork();
+      var actions=Flow();
+      changeCover=ButtonOf("＋  Add cover…",ChooseArtwork,Teal,White);
+      exportCover=ButtonOf("⇩  Extract…",()=>Extract(art),Canvas,Ink);
+      actions.Controls.AddRange(new Control[]{changeCover,exportCover});
+      coverLayout.Controls.Add(actions,0,3);
+      page.Controls.Add(coverLayout);
+      FormClosed+=(s,e)=>ClearPreview();
+    }
+
+    void ClearPreview()
+    {
+      if(coverLoad!=null)coverLoad.Cancel();
+      displayedCover=null;
+      var previous=coverView.Image;
+      coverView.Image=null;
+      if(previous!=null)previous.Dispose();
+    }
+
+    async void RefreshCover()
+    {
+      if(updatingArt||fullTabs==null||IsDisposed||Disposing)return;
+      var selected=art.SelectedItem as Track;
+      if(media==null||tabs.SelectedTab!=fullTabs[3]){
+        ClearPreview();
+        return;
+      }
+      if(selected!=null&&selected==displayedCover)return;
+      ClearPreview();
+      exportCover.Enabled=selected!=null;
+      changeCover.Text=selected==null?"＋  Add cover…":"↻  Replace…";
+      FitButtons(coverLayout,LayoutDpi());
+      coverHint.Text=selected==null?"Drop a JPG or PNG here to add a cover.":"Loading cover…";
+      if(selected==null)return;
+      displayedCover=selected;
+      var source=media;
+      var folder=ffmpegFolder;
+      var request=new CancellationTokenSource();
+      coverLoad=request;
+      try{
+        var image=await Task.Run(()=>LoadCover(source,selected,folder,request.Token));
+        if(request.IsCancellationRequested||IsDisposed){image.Dispose();return;}
+        coverView.Image=image;
+        coverHint.Text=image.Width+" × "+image.Height+"   ·   "+(selected.External==null?"Drop a JPG or PNG to replace.":"New cover   ·   Save to apply.");
+      }
+      catch(OperationCanceledException){}
+      catch(Exception){
+        if(!request.IsCancellationRequested&&!IsDisposed)
+          coverHint.Text="Preview unavailable. You can still extract or replace this cover.";
+      }
+      finally{
+        if(coverLoad==request)coverLoad=null;
+        request.Dispose();
+      }
+    }
+
+    static Bitmap LoadCover(Media source,Track selected,string folder,CancellationToken token)
+    {
+      string temporary=null;
+      try{
+        string file=selected.External;
+        if(file==null){
+          temporary=Path.Combine(Path.GetTempPath(),"media-cover-"+Guid.NewGuid().ToString("N")+ExtractionExtension(selected));
+          new MediaTools(folder).Extract(source,selected,temporary,token);
+          file=temporary;
+        }
+        token.ThrowIfCancellationRequested();
+        using(var image=Image.FromFile(file))
+          return new Bitmap(image);
+      }
+      finally{
+        if(temporary!=null&&File.Exists(temporary))File.Delete(temporary);
+      }
+    }
+
     void ToggleMode(){if(busy==null)ToggleMode(!advanced);}
 
     void ToggleMode(bool enabled)
@@ -84,8 +239,11 @@ namespace MediaMetadataEditor
       if(media!=null)grid.EndEdit();
       advanced=enabled;
       tabs.TabPages.Clear();
-      fullTabs[0].Text=advanced?"≡  Tags":"✎  Basic tags";
-      fullTabs[3].Text=advanced?"▧  Artwork":"▧  Cover art";
+      tabs.Alignment=advanced?TabAlignment.Top:TabAlignment.Left;
+      tabs.Multiline=!advanced;
+      SizeTabs();
+      fullTabs[0].Text=advanced?"≡  Tags":"Basic tags";
+      fullTabs[3].Text=advanced?"▧  Artwork":"Cover art";
       if(advanced)tabs.TabPages.AddRange(fullTabs);
       else tabs.TabPages.AddRange(new[]{fullTabs[0],fullTabs[3]});
       tabs.SelectedTab=current!=null&&tabs.TabPages.Contains(current)?current:fullTabs[0];

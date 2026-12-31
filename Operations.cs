@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Drawing;
@@ -279,7 +279,7 @@ namespace MediaMetadataEditor
       save.Enabled=replace.Enabled=decode.Enabled=ready&&!running;
       extended.Enabled=ready&&!running&&MediaTools.IsMp4(media.Path);
       cancel.Visible=progress.Visible=running;count.Text="FILES   /   "+queue.Items.Count;
-      if(!ready){details.Text="Open a media file.";return;}
+      if(!ready){ClearPreview();details.Text="Open a media file.";return;}
       title.Text=Path.GetFileName(media.Path);
       string duration=media.Duration>0&&media.Duration<TimeSpan.MaxValue.TotalSeconds?
         FormatDuration(TimeSpan.FromSeconds(media.Duration)):"Duration unavailable";
@@ -295,7 +295,14 @@ namespace MediaMetadataEditor
     }
     void ShowTracks()
     {
-      Present(subs,order);Present(audio,media.Tracks.Where(t=>t.Kind=="audio"));Present(art,media.Tracks.Where(t=>t.Cover));UpdateUI();
+      Present(subs,order);Present(audio,media.Tracks.Where(t=>t.Kind=="audio"));updatingArt=true;
+      Present(art,media.Tracks.Where(t=>t.Cover));
+      if(art.SelectedIndex<0&&art.Items.Count>0)art.SelectedIndex=0;
+      art.Visible=art.Items.Count>1;
+      coverLayout.RowStyles[1].Height=art.Items.Count>1?Pixels(46):0;
+      updatingArt=false;
+      UpdateUI();
+      RefreshCover();
     }
     static void Present(ListBox list,IEnumerable<Track> tracks)
     {

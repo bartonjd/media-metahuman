@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Drawing;
@@ -224,7 +224,7 @@ namespace MediaMetadataEditor
         footer.SetCellPosition(footerActions,new TableLayoutPanelCellPosition(stacked?0:1,stacked?1:0));
         footer.SetColumnSpan(footerMessages,stacked?2:1);
         footer.SetColumnSpan(footerActions,stacked?2:1);
-        tabs.ItemSize=new Size(Pixels(105),Pixels(36));
+        SizeTabs();
         grid.RowTemplate.Height=Pixels(31); grid.ColumnHeadersHeight=Pixels(33);
         foreach(DataGridViewRow row in grid.Rows)row.Height=Pixels(31);
         foreach(var list in new[]{queue,subs,audio,art})list.ItemHeight=Pixels(38);
