@@ -16,6 +16,7 @@ namespace MediaMetadataEditor
         public int Index;
         public string Kind, Codec, Name, Language, External, AttachmentName, Mime;
         public bool ChapterCarrier;
+        public Media ArtworkSource;
         public long Packets = -1;
         public bool Cover, Removed;
         public string[] Flags = new string[0];
@@ -243,6 +244,26 @@ namespace MediaMetadataEditor
             return media;
         }
 
+        public Track ReadArtwork(string path, CancellationToken cancel)
+        {
+            var image = Probe(path, true, cancel);
+            var track = image.Tracks.Count == 1 ? image.Tracks[0] : null;
+            if (track == null || track.Kind != "video" || track.Packets != 1 ||
+                (track.Codec != "mjpeg" && track.Codec != "png"))
+                throw new InvalidOperationException("Choose a JPEG or PNG image with one frame.");
+
+            Run(Ffmpeg, new[] { "-nostdin", "-v", "error", "-xerror", "-err_detect", "explode", "-i", path,
+                "-map", "0:" + track.Index, "-f", "null", "NUL" }, cancel);
+            AssertUnchanged(image);
+            track.Cover = true;
+            track.Name = track.AttachmentName = Path.GetFileName(path);
+            track.Mime = track.Codec == "mjpeg" ? "image/jpeg" : "image/png";
+            track.External = path;
+            track.ArtworkSource = image;
+            track.Flags = new[] { "attached_pic" };
+            return track;
+        }
+
         public static void AssertUnchanged(Media media)
         {
             var file = new FileInfo(media.Path);
@@ -269,9 +290,9 @@ namespace MediaMetadataEditor
             var args = new List<string> { "-nostdin", "-hide_banner", "-v", "error", "-xerror", "-n", "-i", media.Path };
             if (plan.Count == 0 || !plan.Any(t => t.Kind == "audio" || (t.Kind == "video" && !t.Cover)))
                 throw new InvalidOperationException("Keep at least one playable audio or video track.");
-            foreach (var track in plan.Where(t => t.External != null)) args.AddRange(new[] { "-i", track.External });
             bool mp4 = IsMp4(media.Path);
             var mapped = plan.Where(t => !t.ChapterCarrier && !covers.ContainsKey(t)).ToList();
+            foreach (var track in mapped.Where(t => t.External != null)) args.AddRange(new[] { "-i", track.External });
             int input = 0;
             foreach (var track in mapped)
                 args.AddRange(new[] { "-map", track.External == null ? "0:" + track.Index : (++input) + ":" + track.Index });
@@ -281,6 +302,8 @@ namespace MediaMetadataEditor
                 var track = mapped[i];
                 if (track.Kind == "audio" || track.Kind == "subtitle" || track.Kind == "video")
                     args.AddRange(new[] { "-disposition:" + i, track.Flags.Length == 0 ? "0" : String.Join("+", track.Flags) });
+                if (track.ArtworkSource != null && Muxer(media.Path) == "mp3")
+                    args.AddRange(new[] { "-metadata:s:" + i, "title=Cover", "-metadata:s:" + i, "comment=Cover (front)" });
                 if (track.Kind != "subtitle") continue;
                 if (mp4 && track.External != null && track.Codec != "mov_text") args.AddRange(new[] { "-c:" + i, "mov_text" });
                 if (!String.IsNullOrWhiteSpace(track.Name)) args.AddRange(new[] { "-metadata:s:" + i, (mp4 ? "handler_name=" : "title=") + track.Name });
@@ -313,11 +336,18 @@ namespace MediaMetadataEditor
                 using (File.Open(media.Path, FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
                     AssertUnchanged(media);
+                    var newCovers = media.Tracks.Where(t => t.ArtworkSource != null && !t.Removed).ToArray();
+                    foreach (var cover in newCovers) AssertUnchanged(cover.ArtworkSource);
                     List<Track> plan;
                     if (Muxer(media.Path) == "matroska")
                     {
-                        foreach (var cover in media.Tracks.Where(t => t.Cover && t.Kind == "video"))
+                        foreach (var cover in media.Tracks.Where(t => t.Cover && t.Kind == "video" && !t.Removed))
                         {
+                            if (cover.ArtworkSource != null)
+                            {
+                                covers.Add(cover, cover.External);
+                                continue;
+                            }
                             string extension = cover.Codec == "mjpeg" ? ".jpg" : "." + cover.Codec;
                             string extracted = TempBeside(target + extension);
                             covers.Add(cover, extracted);
@@ -332,6 +362,8 @@ namespace MediaMetadataEditor
                     var result = Probe(temp, true, cancel);
                     var source = Probe(media.Path, true, cancel);
                     Verify(media, source, result, plan, changes);
+                    VerifyNewArtwork(result, plan, cancel);
+                    foreach (var cover in newCovers) AssertUnchanged(cover.ArtworkSource);
                     if (replace)
                     {
                         status("Comparing encoded audio and video with the source…");
@@ -359,7 +391,34 @@ namespace MediaMetadataEditor
             finally
             {
                 if (File.Exists(temp)) File.Delete(temp);
-                foreach (string cover in covers.Values) if (File.Exists(cover)) File.Delete(cover);
+                foreach (var cover in covers)
+                    if (cover.Key.ArtworkSource == null && File.Exists(cover.Value)) File.Delete(cover.Value);
+            }
+        }
+
+        private void VerifyNewArtwork(Media output, List<Track> plan, CancellationToken cancel)
+        {
+            if (!plan.Any(t => t.ArtworkSource != null)) return;
+            var written = new Queue<Track>(output.Tracks.Where(t => t.Cover && t.Kind == "video"));
+            foreach (var cover in plan.Where(t => t.Cover && t.Kind == "video"))
+            {
+                var actual = written.Dequeue();
+                if (cover.ArtworkSource == null) continue;
+                string extension = cover.Codec == "png" ? ".png" : ".jpg";
+                string extracted = TempBeside(output.Path + extension);
+                try
+                {
+                    Extract(output, actual, extracted, cancel);
+                    using (var sha = System.Security.Cryptography.SHA256.Create())
+                    using (var original = File.OpenRead(cover.External))
+                    using (var copy = File.OpenRead(extracted))
+                        if (!sha.ComputeHash(original).SequenceEqual(sha.ComputeHash(copy)))
+                            throw new InvalidOperationException("The new cover did not round-trip unchanged.");
+                }
+                finally
+                {
+                    if (File.Exists(extracted)) File.Delete(extracted);
+                }
             }
         }
 
@@ -407,7 +466,7 @@ namespace MediaMetadataEditor
                 {
                     var track = wanted[i];
                     var written = found[i];
-                    string codec = mp4 && track.External != null ? "mov_text" : track.Codec;
+                    string codec = mp4 && track.Kind == "subtitle" && track.External != null ? "mov_text" : track.Codec;
                     if (track.Kind != "attachment" && codec != written.Codec)
                         throw new InvalidOperationException("Unexpected codec in output: " + written.Codec + " (expected " + codec + ").");
                     var original = track.External == null ? source.Tracks.First(t => t.Index == track.Index) : track;
@@ -483,6 +542,7 @@ namespace MediaMetadataEditor
         }
     }
 }
+
 
 
 
