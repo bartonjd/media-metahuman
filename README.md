@@ -12,6 +12,8 @@ A portable Windows utility for editing MKV, MP4, M4A, M4B, and MP3 files. It use
 
 ## Editing media
 
+**Simple Mode** opens by default. Edit one file at a time in **Basic tags** and **Cover art**. Drop a JPG or PNG onto **Cover art** to add it, or confirm replacement if an image already exists. Choose **Advanced** for the queue, full tag presets, track tools, and original-replacement options.
+
 - **Tags** has audiobook, movie and TV, and music presets. Use **All tags** to see the fields read from the source or add a custom key. Double-click a cell to edit longer text.
 - **Subtitles** accepts drag-and-drop files. A filename like `movie.en-US.srt` produces an English track. Duplicate names prompt you to replace the existing track, keep both, or skip the incoming track. Drag rows to change playback order.
 - **Audio** lets you remove or restore audio tracks before saving. **Artwork** exports embedded images. Use **Extract** on the subtitle tab to export a subtitle track.
