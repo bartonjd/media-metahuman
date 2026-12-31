@@ -284,7 +284,7 @@ namespace MediaMetadataEditor
       if(resetButton.Visible!=ready){resetButton.Visible=ready;ApplyResponsiveLayout();}resetButton.Enabled=openButton.Enabled=!running;welcome.Visible=!ready;work.Visible=ready;
       if(ready)work.BringToFront();else welcome.BringToFront();
       work.Enabled=queue.Enabled=configure.Enabled=add.Enabled=!running;
-      save.Visible=ready;replace.Visible=advanced&&ready;
+      save.Visible=replace.Visible=ready;
       save.Enabled=replace.Enabled=decode.Enabled=ready&&!running;
       extended.Enabled=ready&&!running&&MediaTools.IsMp4(media.Path);
       cancel.Visible=progress.Visible=running;count.Text="FILES   /   "+queue.Items.Count;
@@ -500,7 +500,7 @@ namespace MediaMetadataEditor
         extra=true;
       }
       if(overwrite){
-        if(!Ask("Replace the original after verification? A backup will be kept in the same folder.","Replace original"))return;
+        if(!Ask("Replace this original file?\n\n"+path+"\n\nThe editor will write a separate copy, check its tracks and tags, compare audio and video, and fully decode it. This can take several minutes. If verification fails, the original stays in place.\n\nChoose Yes to confirm you understand that the verified copy will replace the original. A dated .bak backup will remain alongside it.","Replace original"))return;
       }
       var edits=new Dictionary<string,string>(changes,StringComparer.OrdinalIgnoreCase);
       var tracks=order.ToArray();bool full=decode.Checked;

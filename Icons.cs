@@ -49,9 +49,23 @@ namespace MediaMetadataEditor {
     }
     const int IconCount=16;
     static void RenderIcons(){
-      if(icons!=null)return;
+      // Reuse the supplied artwork and preserve its highlights and disabled row.
       var doc=new XmlDocument{XmlResolver=null};
       using(var input=typeof(Editor).Assembly.GetManifestResourceStream("Icons.svg"))doc.Load(input);
+      if(palette!=1){
+        var baseColor=Accent(palette);
+        var shadow=night?Blend(baseColor,Teal,40):Teal;
+        var colors=new System.Collections.Generic.Dictionary<string,Color>{
+          {"#ffc400",night?baseColor:Blend(baseColor,Teal,28)},
+          {"#ff8400",shadow},{"#ffce73",Blend(baseColor,White,22)},
+          {"#d95c00",Blend(shadow,Navy,30)},{"#ffedac",Blend(baseColor,White,65)},
+          {"#fff9e7",White},{"#fffdf6",White}
+        };
+        foreach(XmlAttribute attr in doc.SelectNodes("//@fill | //@stroke | //@stop-color")){
+          Color c;
+          if(colors.TryGetValue(attr.Value,out c))attr.Value="#"+(c.ToArgb()&0xffffff).ToString("X6");
+        }
+      }
       var visual=new M.DrawingVisual();
       int index=0;
       using(var dc=visual.RenderOpen()){
@@ -71,6 +85,7 @@ namespace MediaMetadataEditor {
       try{sheet.CopyPixels(W.Int32Rect.Empty,bits.Scan0,bits.Stride*192,bits.Stride);}
       finally{bmp.UnlockBits(bits);}
 
+      if(icons!=null)icons.Dispose();
       icons=bmp;
     }
     static int Symbol(string text){

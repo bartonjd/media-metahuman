@@ -49,7 +49,7 @@ namespace MediaMetadataEditor
     readonly Panel stage=new Panel(), welcome=new Panel(), work=new Panel();
     readonly Label title=LabelOf("",19,Ink), details=LabelOf("Open a media file.",10,Muted),
       status=LabelOf("",10,Muted), count=LabelOf("FILES   /   0",9,Muted);
-    readonly CheckBox decode=new ThemeCheck{Text="Verify by decoding",Checked=true,AutoSize=true,MaximumSize=new Size(203,0)},
+    readonly CheckBox decode=new ThemeCheck{Text="Full decode on copy",Checked=false,AutoSize=true,MaximumSize=new Size(203,0)},
       extended=new ThemeCheck{Text="Extended MP4 tags",AutoSize=true};
     readonly Button save, replace, cancel, configure, add;
     readonly TableLayoutPanel root, footer;
@@ -262,7 +262,7 @@ namespace MediaMetadataEditor
     static void DrawIcon(Graphics g,int index,Rectangle box,int variant=0)
     {
       if(icons==null)return;
-      g.DrawImage(icons,box,index*96,(variant==1||palette!=1)?96:0,96,96,GraphicsUnit.Pixel);
+      g.DrawImage(icons,box,index*96,variant==1?96:0,96,96,GraphicsUnit.Pixel);
     }
 
     sealed class MenuTheme:ToolStripProfessionalRenderer
@@ -388,7 +388,7 @@ namespace MediaMetadataEditor
       Selection=Blend(Surface,Mint,night?16:13);
       FieldShade=night?Color.FromArgb(36,46,62):Color.FromArgb(243,247,251);
       RailButton=night?Color.FromArgb(42,54,72):Color.FromArgb(235,240,247);
-            RenderIcons();
+      RenderIcons();
       var next=new[]{Navy,Teal,Mint,Canvas,RailButton,Surface,Ink,Muted};
       Recolor(this,old,next);
       foreach(var page in fullTabs.Where(p=>p.Parent==null))Recolor(page,old,next);
@@ -617,6 +617,7 @@ namespace MediaMetadataEditor
         return new Size(size.Width+Font.Height/3,Math.Max(size.Height,Font.Height+4));
       }
       protected override void OnPaint(PaintEventArgs e){
+        e.Graphics.Clear(Parent==null?Surface:Parent.BackColor);
         int d=Math.Min(Font.Height*4/5,Height-2);
         if(d<4)return;
         var g=e.Graphics;

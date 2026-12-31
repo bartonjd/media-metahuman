@@ -333,7 +333,7 @@ namespace MediaMetadataEditor
       SizeTabs();
       SelectPage(activePage);
             tagLayout.RowStyles[0].Height=advanced?Pixels(43):0;
-      fields.Visible=customTagButton.Visible=replace.Visible=advanced;
+      fields.Visible=customTagButton.Visible=advanced;
       ((HarborButton)mode).Advanced=advanced;
       mode.AccessibleName=advanced?"Advanced mode. Switch to Simple":"Simple mode. Switch to Advanced";
       mode.Invalidate();
