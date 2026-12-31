@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Drawing;
@@ -71,21 +71,132 @@ namespace MediaMetadataEditor
       if(media==null&&queue.Items.Count>0)await Open((string)queue.Items[Math.Min(index,queue.Items.Count-1)],false);
       else if(media==null)status.Text="Add files to start.";
     }
-    async void ChooseTools()
+    const string WindowsFfmpegDownloads="https://ffmpeg.org/download.html#build-windows";
+    const string WinGetPackage="Gyan.FFmpeg";
+    bool installingTools;
+
+    void ChooseTools()
     {
-      using(var dialog=new FolderBrowserDialog{Description="Select the folder containing ffmpeg.exe and ffprobe.exe.",ShowNewFolderButton=false,SelectedPath=ffmpegFolder??""}){
-        if(dialog.ShowDialog(this)!=DialogResult.OK)return;
-        string path=dialog.SelectedPath;
-        if(!File.Exists(Path.Combine(path,"ffmpeg.exe"))||!File.Exists(Path.Combine(path,"ffprobe.exe"))){
-          Notice("Select a folder containing both ffmpeg.exe and ffprobe.exe.");return;
-        }
-        ffmpegFolder=path;
-        try{Directory.CreateDirectory(Path.GetDirectoryName(settings));File.WriteAllText(settings,path);}
-        catch(IOException ex){Notice("The FFmpeg location is set for this session. "+ex.Message);}
-        catch(UnauthorizedAccessException ex){Notice("The FFmpeg location is set for this session. "+ex.Message);}
-        status.Text="FFmpeg folder configured.";
-        if(media==null&&queue.Items.Count>0)await Open((string)queue.Items[0],false);
+      if(busy!=null||installingTools)return;
+      var chosen=MediaTools.FindDirectory(ffmpegFolder);
+      string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+      using(var dialog=Dialog("Set up FFmpeg",new Size(530,268))){
+        var layout=Rows(White,15,40,48,24,40,42,43);
+        layout.Controls.Add(LabelOf(chosen==null?"Let’s set up FFmpeg":"FFmpeg is ready",16,Ink),0,0);
+        var hint=LabelOf("Install both tools with WinGet, or enter the path to an existing FFmpeg bin folder.",10,Muted);
+        hint.Dock=DockStyle.Fill;
+        layout.Controls.Add(hint,0,1);
+        layout.Controls.Add(LabelOf("FFmpeg folder  ·  accepts %LOCALAPPDATA% paths",9,Muted),0,2);
+        var path=new TextBox{Dock=DockStyle.Top,Text=chosen??""};
+        layout.Controls.Add(path,0,3);
+        var browseActions=Flow();
+        browseActions.Controls.Add(ButtonOf("Browse…",()=>PickFfmpeg(path,false,local),Canvas,Ink));
+        browseActions.Controls.Add(ButtonOf("Browse AppData…",()=>PickFfmpeg(path,true,local),Canvas,Ink));
+        var use=ButtonOf("✓  Use folder",()=>{
+          var folder=ResolveToolFolder(path.Text);
+          if(!MediaTools.HasTools(folder)){
+            MessageBox.Show(dialog,"Choose the bin folder containing both ffmpeg.exe and ffprobe.exe.","FFmpeg folder",
+              MessageBoxButtons.OK,MessageBoxIcon.Information);
+            return;
+          }
+          path.Text=folder;
+          dialog.DialogResult=DialogResult.OK;
+        },Teal,White);
+        browseActions.Controls.Add(use);
+        layout.Controls.Add(browseActions,0,4);
+        var installActions=Flow();
+        string winget=Path.Combine(local,"Microsoft","WindowsApps","winget.exe");
+        var install=ButtonOf("↓  Install with WinGet",()=>dialog.DialogResult=DialogResult.Retry,Mint,Navy);
+        install.Enabled=File.Exists(winget);
+        installActions.Controls.Add(install);
+        installActions.Controls.Add(ButtonOf("↗  Windows downloads",OpenFfmpegDownloads,Canvas,Ink));
+        layout.Controls.Add(installActions,0,5);
+        dialog.Controls.Add(layout);
+        dialog.AcceptButton=use;
+        dialog.Shown+=(s,e)=>FitButtons(dialog,(int)dialog.CurrentAutoScaleDimensions.Width);
+        var result=ShowEditorDialog(dialog);
+        if(result==DialogResult.OK)UseToolsFolder(path.Text);
+        else if(result==DialogResult.Retry)InstallFfmpeg(winget);
       }
+    }
+
+    static string ResolveToolFolder(string text)
+    {
+      string path=Environment.ExpandEnvironmentVariables(text.Trim().Trim('"'));
+      try{
+        if(!Path.IsPathRooted(path))return null;
+        path=Path.GetFullPath(path);
+        if(File.Exists(path))return Path.GetDirectoryName(path);
+        return path;
+      }
+      catch(ArgumentException){return null;}
+      catch(NotSupportedException){return null;}
+      catch(PathTooLongException){return null;}
+    }
+
+    void PickFfmpeg(TextBox path,bool appData,string local)
+    {
+      string current=ResolveToolFolder(path.Text);
+      string initial=appData?local:Directory.Exists(current)?current:Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+      using(var picker=new OpenFileDialog{
+        Title="Select ffmpeg.exe or ffprobe.exe",Filter="FFmpeg tools|ffmpeg.exe;ffprobe.exe",
+        InitialDirectory=initial,CheckFileExists=true,RestoreDirectory=true
+      })
+        if(picker.ShowDialog(path.FindForm())==DialogResult.OK)
+          path.Text=Path.GetDirectoryName(picker.FileName);
+    }
+
+    void OpenFfmpegDownloads()
+    {
+      try{
+        using(var browser=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(WindowsFfmpegDownloads){UseShellExecute=true})){}
+      }
+      catch(System.ComponentModel.Win32Exception){Notice("Open this page in your browser: "+WindowsFfmpegDownloads);}
+    }
+
+    async void UseToolsFolder(string path)
+    {
+      ffmpegFolder=path;
+      try{Directory.CreateDirectory(Path.GetDirectoryName(settings));File.WriteAllText(settings,path);}
+      catch(IOException ex){Notice("The FFmpeg location is set for this session. "+ex.Message);}
+      catch(UnauthorizedAccessException ex){Notice("The FFmpeg location is set for this session. "+ex.Message);}
+      status.Text="FFmpeg and FFprobe are ready.";
+      if(media==null&&queue.Items.Count>0)await Open((string)queue.Items[0],false);
+    }
+
+    async void InstallFfmpeg(string winget)
+    {
+      if(!Ask("Install "+WinGetPackage+" for all users using Windows Package Manager? Windows will ask for administrator approval.","Install FFmpeg"))return;
+      installingTools=true;
+      status.Text="Waiting for WinGet to install FFmpeg…";
+      try{
+        int code=await Task.Run(()=>{
+          var start=new System.Diagnostics.ProcessStartInfo(winget,"install --id "+WinGetPackage+" --exact --source winget --scope machine")
+          {
+            UseShellExecute=true,Verb="runas",WorkingDirectory=Environment.SystemDirectory
+          };
+          using(var installer=System.Diagnostics.Process.Start(start)){
+            if(installer==null)throw new InvalidOperationException("Windows did not start WinGet.");
+            installer.WaitForExit();
+            return installer.ExitCode;
+          }
+        });
+        if(IsDisposed)return;
+        string found=MediaTools.FindDirectory(null);
+        if(found!=null)UseToolsFolder(found);
+        else{
+          status.Text="FFmpeg is still missing.";
+          Notice("WinGet finished with code 0x"+code.ToString("X8")+
+            ". The editor could not find both tools. Use Set up FFmpeg to select their bin folder or open Windows downloads.");
+        }
+      }
+      catch(System.ComponentModel.Win32Exception ex){
+        if(IsDisposed)return;
+        status.Text=ex.NativeErrorCode==1223?"FFmpeg installation canceled.":"WinGet could not start.";
+        if(ex.NativeErrorCode!=1223)Notice(ex.Message);
+      }
+      catch(InvalidOperationException ex){if(!IsDisposed){status.Text="WinGet could not start.";Notice(ex.Message);}}
+      finally{installingTools=false;}
     }
     async Task<bool> Run<T>(string activity,Func<MediaTools,CancellationToken,T> action,Action<T> complete)
     {
@@ -97,6 +208,7 @@ namespace MediaMetadataEditor
         complete(result);return true;
       }
       catch(OperationCanceledException){status.Text="Canceled";}
+      catch(FfmpegNotFoundException){status.Text="FFmpeg setup needed to open media.";BeginInvoke(new Action(ChooseTools));}
       catch(Exception ex){status.Text="Operation could not be completed.";Notice(ex.Message);}
       finally{
         busy.Dispose();busy=null;UpdateUI();
@@ -216,7 +328,7 @@ namespace MediaMetadataEditor
         var forced=new CheckBox{Text="Forced",AutoSize=true,Checked=track.Flags.Contains("forced")};
         options.Controls.AddRange(new Control[]{defaultOption,forced});rows.Controls.Add(options,0,4);
         DialogActions(dialog,rows,5);dialog.Controls.Add(rows);
-        if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+        if(ShowEditorDialog(dialog)!=DialogResult.OK)return;
         track.Name=name.Text.Trim();track.Language=LanguageNames.Iso(language.Text.Trim());
         var flags=track.Flags.Where(f=>f!="default"&&f!="forced").ToList();
         if(defaultOption.Checked)flags.Add("default");if(forced.Checked)flags.Add("forced");
@@ -320,6 +432,10 @@ namespace MediaMetadataEditor
     }
   }
 }
+
+
+
+
 
 
 
