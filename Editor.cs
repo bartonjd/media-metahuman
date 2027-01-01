@@ -48,7 +48,22 @@ namespace MediaMetadataEditor
       menu.Show(fields,0,fields.Height);
     }
     readonly Panel stage=new Panel(), welcome=new Panel(), work=new Panel();
-    readonly Label title=LabelOf("",19,Ink), details=LabelOf("Open a media file.",10,Muted),
+    static Label MediaTitle()
+    {
+      var fonts=new System.Drawing.Text.PrivateFontCollection();
+      byte[] bytes;
+      using(var input=typeof(Editor).Assembly.GetManifestResourceStream("Rosario-Bold.ttf"))
+      using(var reader=new BinaryReader(input))bytes=reader.ReadBytes((int)input.Length);
+      // GDI+ can refer to the embedded font bytes for the label's lifetime.
+      var pinned=System.Runtime.InteropServices.GCHandle.Alloc(bytes,System.Runtime.InteropServices.GCHandleType.Pinned);
+      fonts.AddMemoryFont(pinned.AddrOfPinnedObject(),bytes.Length);
+      var face=new Font(fonts.Families[0],19,FontStyle.Bold);
+      var label=new Label{Font=face,ForeColor=Ink,UseMnemonic=false,UseCompatibleTextRendering=true,
+        TextAlign=ContentAlignment.MiddleLeft,Margin=new Padding(0,0,0,3)};
+      label.Disposed+=(s,e)=>{face.Dispose();fonts.Dispose();pinned.Free();};
+      return label;
+    }
+    readonly Label title=MediaTitle(), details=LabelOf("Open a media file.",10,Muted),
       status=LabelOf("",10,Muted), count=LabelOf("FILES   /   0",9,Muted);
     readonly CheckBox decode=new ThemeCheck{Text="Full decode on copy",Checked=false,AutoSize=true,MaximumSize=new Size(203,0)},
       extended=new ThemeCheck{Text="Extended MP4 tags",AutoSize=true};
@@ -457,14 +472,14 @@ namespace MediaMetadataEditor
       Navy=Color.FromArgb(24,34,50);
       Teal=ColorTranslator.FromHtml(new[]{"#087865","#A74100","#367344","#465973","#2456BE"}[i]);
       Mint=Accent(i);
-      Canvas=night?Color.FromArgb(19,25,35):Color.FromArgb(240,244,249);
+      Canvas=night?Color.FromArgb(20,25,33):Color.FromArgb(240,244,249);
       Ink=night?Color.FromArgb(238,243,250):Color.FromArgb(28,40,58);
       Muted=night?Color.FromArgb(177,191,211):Color.FromArgb(79,97,121);
-      Surface=night?Color.FromArgb(30,39,53):Color.FromArgb(255,255,255);
-      Header=night?Color.FromArgb(44,56,74):Color.FromArgb(226,234,244);
+      Surface=night?Color.FromArgb(32,39,51):Color.FromArgb(255,255,255);
+      Header=night?Color.FromArgb(47,57,71):Color.FromArgb(226,234,244);
       Selection=Blend(Surface,Mint,night?16:13);
-      FieldShade=night?Color.FromArgb(36,46,62):Color.FromArgb(243,247,251);
-      RailButton=night?Color.FromArgb(42,54,72):Color.FromArgb(235,240,247);
+      FieldShade=night?Color.FromArgb(38,47,59):Color.FromArgb(243,247,251);
+      RailButton=night?Color.FromArgb(45,55,69):Color.FromArgb(235,240,247);
       RenderIcons();
       var next=new[]{Navy,Teal,Mint,Canvas,RailButton,Surface,Ink,Muted};
       Recolor(this,old,next);

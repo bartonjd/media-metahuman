@@ -2,8 +2,8 @@ using System.Reflection;
 [assembly: AssemblyTitle("Media Metahuman")]
 [assembly: AssemblyDescription("Media metadata, subtitle and cover art editor")]
 [assembly: AssemblyProduct("Media Metahuman")]
-[assembly: AssemblyVersion("1.0.7.0")]
-[assembly: AssemblyFileVersion("1.0.7.0")]
+[assembly: AssemblyVersion("1.0.8.0")]
+[assembly: AssemblyFileVersion("1.0.8.0")]
 
 
 
