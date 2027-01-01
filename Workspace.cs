@@ -18,8 +18,8 @@ namespace MediaMetadataEditor
       "title:Title|date:Release date|genre:Genre|description:Description|synopsis:Synopsis|director:Director|producer:Producer|writer:Writer|actors:Cast|studio:Studio|show:Show|season_number:Season number|episode_sort:Episode number|episode_id:Episode ID|network:Network|media_type:Media type|hd_video:HD video flag|rating:Rating|copyright:Copyright|language:Language".Split('|'),
       "title:Title|artist:Artist|album:Album|album_artist:Album artist|composer:Composer|performer:Performer|conductor:Conductor|track:Track / total|disc:Disc / total|date:Date / year|genre:Genre|grouping:Grouping|compilation:Compilation flag|lyrics:Lyrics|bpm:BPM|isrc:ISRC|publisher:Publisher|comment:Comment|copyright:Copyright|title-sort:Title sort|artist-sort:Artist sort|album-sort:Album sort|album_artist-sort:Album artist sort|composer-sort:Composer sort".Split('|')
     };
-    readonly Panel[] fullTabs=new Panel[4];
-    readonly Button[] nav=new Button[4];
+    readonly Panel[] fullTabs=new Panel[5];
+    readonly Button[] nav=new Button[5];
     readonly Panel body=new Panel{Dock=DockStyle.Fill,Margin=Padding.Empty};
     readonly Panel gridFrame=new Panel{Dock=DockStyle.Fill,Margin=Padding.Empty};
     readonly ToolTip navTips=new ToolTip();
@@ -31,7 +31,16 @@ namespace MediaMetadataEditor
       work.Dock=DockStyle.Fill;
       var layout=Rows(Canvas,0,0,46,-1);
       
-      title.Dock=DockStyle.Fill;title.AutoEllipsis=true;layout.Controls.Add(title,0,1);
+      var heading=new Panel{Dock=DockStyle.Fill,Margin=Padding.Empty,BackColor=Canvas};
+      var format=new Panel{Dock=DockStyle.Right,Width=46};
+      format.Paint+=(s,e)=>{
+        if(media==null)return;
+        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+        Chip(e.Graphics,Path.GetExtension(media.Path).TrimStart('.').ToUpperInvariant(),0,(format.Height-Pixels(18))/2,Canvas);
+      };
+      title.TextChanged+=(s,e)=>format.Invalidate();
+      title.Dock=DockStyle.Fill;title.AutoEllipsis=true;
+      heading.Controls.Add(title);heading.Controls.Add(format);layout.Controls.Add(heading,0,1);
       var tagPage=Page("≡  Tags");
       tagLayout=Rows(Canvas,0,43,-1,38);
       var tools=Flow();
@@ -82,6 +91,7 @@ namespace MediaMetadataEditor
       TrackPage("♫  Audio",audio,"Select an audio track to remove or restore it before saving.",
         ButtonOf("−  Remove / restore",ToggleAudio,Canvas,Ink));
       BuildArtwork();
+      BuildChapters();
       subs.MouseDown+=(s,e)=>{drag=subs.IndexFromPoint(e.Location);dragY=e.Y;};
       subs.MouseMove+=(s,e)=>{
         if(busy!=null||e.Button!=MouseButtons.Left||drag<0||Math.Abs(e.Y-dragY)<5)return;
@@ -141,17 +151,168 @@ namespace MediaMetadataEditor
         control.Region=new Region(shape);
     }
 
+    sealed class QueueTile
+    {
+      public string Name,Kind;
+      public Bitmap Image;
+      public readonly CancellationTokenSource Load=new CancellationTokenSource();
+    }
+    readonly Dictionary<string,QueueTile> tiles=new Dictionary<string,QueueTile>(StringComparer.OrdinalIgnoreCase);
+    readonly SemaphoreSlim tileWorker=new SemaphoreSlim(1);
+    void ForgetTile(string path)
+    {
+      QueueTile tile;
+      if(!tiles.TryGetValue(path,out tile))return;
+      tiles.Remove(path);
+      tile.Load.Cancel();tile.Load.Dispose();
+      if(tile.Image!=null)tile.Image.Dispose();
+    }
+    void ClearTiles(){foreach(string key in tiles.Keys.ToArray())ForgetTile(key);}
+
+    static string MediaKind(string path,Media file)
+    {
+      string ext=Path.GetExtension(path).ToLowerInvariant();
+      if(file==null)return ext==".m4b"?"Audiobook":ext==".mp4"||ext==".mkv"?"Video":"Music";
+      if(file.Tracks.Any(t=>t.Kind=="video"&&!t.Cover))return "Video";
+      string genre;
+      return ext==".m4b"||(file.Tags.TryGetValue("genre",out genre)&&
+        genre.Replace(" ","").IndexOf("audiobook",StringComparison.OrdinalIgnoreCase)>=0)?"Audiobook":"Music";
+    }
+
+    async void ReadTile(string path,QueueTile tile,ListBox list)
+    {
+      var token=tile.Load.Token;
+      var folder=ffmpegFolder;
+      var current=media!=null&&media.Path==path?media:null;
+      var cover=current==null?null:current.Tracks.FirstOrDefault(t=>t.Cover&&!t.Removed);
+      try{
+        await Task.Yield();
+        await tileWorker.WaitAsync(token);
+        try{
+          var file=current??await Task.Run(()=>new MediaTools(folder).Probe(path,false,token),token);
+          token.ThrowIfCancellationRequested();
+          tile.Kind=MediaKind(path,file);
+          string name;
+          if(file.Tags.TryGetValue("title",out name)&&!String.IsNullOrWhiteSpace(name))tile.Name=DisplayValue(name);
+          if(current==null)cover=file.Tracks.FirstOrDefault(t=>t.Cover&&!t.Removed);
+          if(cover!=null){
+            var thumb=await Task.Run(()=>{
+              using(var image=LoadCover(file,cover,folder,token)){
+                int side=Math.Min(image.Width,image.Height);
+                using(var crop=image.Clone(new Rectangle((image.Width-side)/2,(image.Height-side)/2,side,side),image.PixelFormat))
+                  return new Bitmap(crop,128,128);
+              }
+            },token);
+            if(token.IsCancellationRequested)thumb.Dispose();else tile.Image=thumb;
+          }
+        }finally{tileWorker.Release();}
+      }catch(OperationCanceledException){}
+      catch(Exception){/* Keep the type glyph if artwork cannot be read. */}
+      if(!token.IsCancellationRequested&&!IsDisposed){
+        queue.Invalidate();
+        if(list!=queue&&!list.IsDisposed)list.Invalidate();
+      }
+    }
+
+    void DrawQueueTile(Graphics g,ListBox list,string path,Rectangle label,Color bg)
+    {
+      QueueTile tile;
+      if(!tiles.TryGetValue(path,out tile)){
+        tile=new QueueTile{Name=Path.GetFileNameWithoutExtension(path),Kind=MediaKind(path,null)};
+        tiles.Add(path,tile);
+        ReadTile(path,tile,list);
+      }
+      int side=Pixels(40);
+      var box=new Rectangle(label.Left+Pixels(2),label.Top+(label.Height-side)/2,side,side);
+      var state=g.Save();
+      using(var shape=Rounded(box,Pixels(9))){
+        using(var fill=new SolidBrush(Blend(bg,Mint,16)))g.FillPath(fill,shape);
+        if(tile.Image!=null){
+          g.SetClip(shape,CombineMode.Intersect);
+          g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+          g.DrawImage(tile.Image,box);
+        }
+      }
+      g.Restore(state);
+      var badge=Rectangle.Inflate(box,-Pixels(8),-Pixels(8));
+      if(tile.Image!=null){
+        int d=Pixels(22);
+        badge=new Rectangle(box.Right-d+Pixels(5),box.Bottom-d+Pixels(4),d,d);
+        using(var fill=new SolidBrush(Surface))g.FillEllipse(fill,badge);
+        using(var line=new Pen(Blend(Surface,Ink,20),Pixels(1)))g.DrawEllipse(line,badge);
+        badge.Inflate(-Pixels(4),-Pixels(4));
+      }
+      DrawKind(g,badge,tile.Kind);
+      int x=box.Right+Pixels(11);
+      var flags=TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding;
+      string name=media!=null&&media.Path==path?title.Text:tile.Name;
+      TextRenderer.DrawText(g,name,Font,new Rectangle(x,box.Top,Math.Max(1,label.Right-x),Pixels(22)),Ink,flags);
+      using(var small=new Font(Font.FontFamily,Font.Size*.80f,FontStyle.Regular)){
+        int end=Chip(g,Path.GetExtension(path).TrimStart('.').ToUpperInvariant(),x,box.Top+Pixels(23),bg);
+        if(label.Right-end>=TextRenderer.MeasureText(g,tile.Kind,small,Size.Empty,TextFormatFlags.NoPadding).Width)
+          TextRenderer.DrawText(g,tile.Kind,small,new Rectangle(end,box.Top+Pixels(23),label.Right-end,Pixels(18)),Muted,flags);
+      }
+    }
+
+    int Chip(Graphics g,string text,int x,int y,Color bg)
+    {
+      using(var font=new Font(Font.FontFamily,Font.Size*.74f,FontStyle.Bold)){
+        int width=TextRenderer.MeasureText(g,text,font,Size.Empty,TextFormatFlags.NoPadding).Width+Pixels(12);
+        var rect=new Rectangle(x,y,width,Pixels(18));
+        using(var shape=Rounded(rect,rect.Height/2))
+        using(var brush=new SolidBrush(Blend(bg,Mint,night?14:19)))g.FillPath(brush,shape);
+        TextRenderer.DrawText(g,text,font,rect,night?Mint:Teal,TextFormatFlags.NoPadding|TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+        return rect.Right+Pixels(6);
+      }
+    }
+
+    static void DrawKind(Graphics g,Rectangle box,string kind)
+    {
+      var state=g.Save();
+      g.TranslateTransform(box.X,box.Y);g.ScaleTransform(box.Width/24f,box.Height/24f);
+      using(var pen=new Pen(night?Mint:Teal,2.1f)){
+        pen.StartCap=pen.EndCap=LineCap.Round;pen.LineJoin=LineJoin.Round;
+        if(kind=="Audiobook"){
+          g.DrawArc(pen,3,3,18,18,180,180);
+          g.DrawRectangle(pen,3,12,4,8);g.DrawRectangle(pen,17,12,4,8);
+          g.DrawLine(pen,10,12,10,16);g.DrawLine(pen,14,10,14,18);
+        }else if(kind=="Video"){
+          using(var frame=Rounded(new Rectangle(2,4,20,16),4))g.DrawPath(pen,frame);
+          g.DrawPolygon(pen,new[]{new Point(10,8),new Point(16,12),new Point(10,16)});
+        }else{
+          g.DrawLines(pen,new[]{new Point(8,18),new Point(8,6),new Point(20,3),new Point(20,15)});
+          g.DrawEllipse(pen,2,15,6,5);g.DrawEllipse(pen,14,12,6,5);
+        }
+      }
+      g.Restore(state);
+    }
+
+    static bool SupportsSubtitles(Media file)
+    {
+      string ext=Path.GetExtension(file.Path).ToLowerInvariant();
+      return ext==".mkv"||ext==".mp4"||((ext==".m4a"||ext==".m4b")&&file.Tracks.Any(t=>t.Kind=="subtitle"));
+    }
+
+    bool HasPage(int i)
+    {
+      if(i==0||i==3)return true;
+      if(i==4)return advanced&&media!=null&&media.Chapters>0;
+      return advanced&&media!=null&&(i==1?SupportsSubtitles(media):media.Tracks.Any(t=>t.Kind=="audio"));
+    }
+
     void SizeTabs()
     {
-      if(pageCount!=4||body.Width<=0)return;
+      if(pageCount!=nav.Length||body.Width<=0)return;
       int gap=Pixels(9);
       int side=Math.Min(Pixels(ClientSize.Width<Pixels(650)?62:76),Math.Max(Pixels(35),(body.Height-gap)/2));
-      int width=Math.Min(Pixels(138),(body.Width-3*gap)/4);
+      int count=Enumerable.Range(0,nav.Length).Count(HasPage),slot=0;
+      int width=Math.Min(Pixels(138),Math.Max(1,(body.Width-(count-1)*gap)/count));
       int top=advanced?Pixels(46):0,left=advanced?0:side+gap;
       gridFrame.Padding=new Padding(Pixels(1));
-      for(int i=0;i<4;i++){
-        nav[i].Visible=advanced||i==0||i==3;
-        nav[i].Bounds=advanced?new Rectangle(i*(width+gap),0,width,Pixels(36)):
+      for(int i=0;i<nav.Length;i++){
+        nav[i].Visible=HasPage(i);
+        if(!HasPage(i))continue;
+        nav[i].Bounds=advanced?new Rectangle(slot++*(width+gap),0,width,Pixels(36)):
           new Rectangle(0,i==0?0:side+gap,side,side);
         fullTabs[i].Bounds=new Rectangle(left,top,Math.Max(1,body.Width-left),Math.Max(1,body.Height-top));
       }
@@ -159,9 +320,9 @@ namespace MediaMetadataEditor
 
     void SelectPage(int index)
     {
-      if(!advanced&&index!=0&&index!=3)index=0;
+      if(!HasPage(index))index=0;
       activePage=index;
-      for(int i=0;i<4;i++){
+      for(int i=0;i<nav.Length;i++){
         fullTabs[i].Visible=i==index;
         nav[i].Invalidate();
       }
@@ -186,11 +347,20 @@ namespace MediaMetadataEditor
         int space=TextRenderer.MeasureText(button.Text,Font).Width+side+gap;
         if(rect.Width>=Pixels(117)&&space<=rect.Width-Pixels(8)){
           int x=rect.Left+(rect.Width-space)/2;
-          DrawIcon(g,new[]{0,8,11,1}[i],new Rectangle(x,rect.Top+(rect.Height-side)/2,side,side));
+          var icon=new Rectangle(x,rect.Top+(rect.Height-side)/2,side,side);
+          if(i==4){
+            using(var brush=new SolidBrush(night?Mint:Teal)){
+              for(int line=0;line<3;line++){
+                int y=icon.Top+side*(3+line*6)/20;
+                g.FillEllipse(brush,x,y,Pixels(3),Pixels(3));
+                using(var bar=Rounded(new Rectangle(x+Pixels(6),y,side-Pixels(6),Pixels(3)),Pixels(2)))g.FillPath(brush,bar);
+              }
+            }
+          }else DrawIcon(g,new[]{0,8,11,1}[i],icon);
           rect=new Rectangle(x+side+gap,rect.Top,space-side-gap,rect.Height);
         }
         TextRenderer.DrawText(g,button.Text,Font,rect,Ink,
-          TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+          TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding|TextFormatFlags.EndEllipsis);
       }
             else{
         int size=Math.Min(Pixels(44),button.Width-Pixels(10));
@@ -254,6 +424,7 @@ namespace MediaMetadataEditor
       if(busy!=null||media==null||selected==null)return;
       if(!Ask("Remove the selected cover art? This change will apply when you save.","Remove cover art"))return;
       media.Tracks.Remove(selected);
+      ForgetTile(media.Path);
       trackDirty=true;
       ShowTracks();
       status.Text="Cover removed. Save to apply.";
@@ -358,12 +529,80 @@ namespace MediaMetadataEditor
       button.Draw=g=>PaintNavigation(button,i,g);
       button.Click+=(s,e)=>SelectPage(i);
       navTips.SetToolTip(button,i==0?"Edit metadata":label);
-      var page=new Panel{Padding=i==0?Padding.Empty:new Padding(11),BackColor=i==0?Canvas:Surface,Visible=false,TabIndex=4+i};
+      var page=new Panel{Padding=i==0?Padding.Empty:new Padding(11),BackColor=i==0?Canvas:Surface,Visible=false,TabIndex=nav.Length+i};
       if(i!=0)page.Resize+=(s,e)=>RoundControl(page,Pixels(18));
       nav[i]=button;fullTabs[i]=page;
       body.Controls.Add(button);body.Controls.Add(page);
       return page;
     }
+    readonly ListBox chapterRows=new ListBox();
+    readonly TextBox chapterTitle=new TextBox{Dock=DockStyle.Top,BackColor=Canvas,ForeColor=Ink,AccessibleName="Chapter title"};
+    readonly Label chapterLabel=LabelOf("Chapter title",10,Muted);
+    Button undoChapter;
+    bool syncingTitle;
+    void FillChapters()
+    {
+      chapterRows.BeginUpdate();
+      chapterRows.Items.Clear();
+      chapterRows.Items.AddRange(media.ChapterList.ToArray());
+      if(media.Chapters>0)chapterRows.SelectedIndex=0;
+      chapterRows.EndUpdate();
+    }
+    void BuildChapters()
+    {
+      var page=Page("≡  Chapters");
+      var layout=Rows(Surface,0,-1,32,36,44);
+      ListStyle(chapterRows,Surface);
+      chapterRows.AccessibleName="Chapters";
+      chapterRows.DrawItem+=(s,e)=>{
+        if(e.Index<0)return;
+        var c=(Chapter)chapterRows.Items[e.Index];
+        var r=e.Bounds;var g=e.Graphics;
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        var bg=(e.State&DrawItemState.Selected)!=0?Selection:e.Index%2==0?Surface:Canvas;
+        using(var background=new SolidBrush(Surface))g.FillRectangle(background,r);
+        using(var shape=Rounded(Rectangle.Inflate(r,0,-1),Pixels(9)))
+        using(var fill=new SolidBrush(bg))g.FillPath(fill,shape);
+        int y=r.Top+(r.Height-Pixels(18))/2;
+        int x=Chip(g,FormatDuration(TimeSpan.FromSeconds(c.Start)),Pixels(8),y,bg);
+        int right=r.Right-Pixels(8);
+        if(c.Changed){right-=Pixels(56);Chip(g,"Edited",right,y,bg);}
+        string name=String.IsNullOrWhiteSpace(c.Title)?"Chapter "+(e.Index+1):DisplayValue(c.Title);
+        TextRenderer.DrawText(g,name,Font,new Rectangle(x,r.Top,Math.Max(1,right-x),r.Height),Ink,
+          TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter);
+      };
+      undoChapter=ButtonOf("⟲  Restore title",()=>{
+        var c=chapterRows.SelectedItem as Chapter;
+        if(c!=null)chapterTitle.Text=DisplayValue(c.Original);
+      },RailButton,Ink);
+      chapterRows.SelectedIndexChanged+=(s,e)=>{
+        var c=chapterRows.SelectedItem as Chapter;if(c==null)return;
+        syncingTitle=true;chapterTitle.Text=DisplayValue(c.Title);syncingTitle=false;
+        chapterLabel.Text="Chapter "+(chapterRows.SelectedIndex+1)+" of "+chapterRows.Items.Count+"   ·   Title";
+        undoChapter.Enabled=c.Changed;
+      };
+      chapterTitle.Font=new Font("Segoe UI Semibold",12);
+      chapterTitle.TextChanged+=(s,e)=>{
+        var c=chapterRows.SelectedItem as Chapter;if(c==null||syncingTitle)return;
+        c.Title=chapterTitle.Text==DisplayValue(c.Original)?c.Original:StoredValue(c.Original,chapterTitle.Text);
+        undoChapter.Enabled=c.Changed;chapterRows.Invalidate();
+        if(busy==null)status.Text=HasEdits?"Unsaved changes":"";
+      };
+      chapterRows.DoubleClick+=(s,e)=>{chapterTitle.Focus();chapterTitle.SelectAll();};
+      chapterRows.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.F2||e.KeyCode==Keys.Enter){chapterTitle.Focus();chapterTitle.SelectAll();e.SuppressKeyPress=true;}};
+      chapterTitle.KeyDown+=(s,e)=>{
+        if(e.KeyCode!=Keys.Enter)return;
+        e.SuppressKeyPress=true;
+        if(chapterRows.SelectedIndex+1<chapterRows.Items.Count){chapterRows.SelectedIndex++;chapterTitle.SelectAll();}
+        else chapterRows.Focus();
+      };
+      layout.Controls.Add(chapterRows,0,0);layout.Controls.Add(chapterLabel,0,1);
+      layout.Controls.Add(chapterTitle,0,2);
+      var actions=Flow();actions.Controls.Add(undoChapter);
+      actions.Controls.Add(LabelOf("Enter moves to the next title.",9,Muted));
+      layout.Controls.Add(actions,0,3);page.Controls.Add(layout);
+    }
+
     void TrackPage(string name,ListBox list,string hint,params Button[] buttons)
     {
       var page=Page(name);

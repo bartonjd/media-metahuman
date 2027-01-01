@@ -36,6 +36,7 @@ namespace MediaMetadataEditor
         if(existing==null)media.Tracks.Add(cover);
         else media.Tracks[media.Tracks.IndexOf(existing)]=cover;
         trackDirty=true;
+        ForgetTile(media.Path);
         ShowTracks();
         art.SelectedItem=cover;
         status.Text=existing==null?"Cover added. Save to embed it.":"Cover replaced. Save to apply the change.";
@@ -94,17 +95,20 @@ namespace MediaMetadataEditor
       bool success=await Run("Reading media metadata…",(tools,token)=>tools.Probe(path,false,token),loaded=>{
         if(!loaded.Tracks.Any(t=>t.Kind=="video"||t.Kind=="audio"))throw new InvalidOperationException("No audio or video tracks were found.");
         if(!advanced)KeepSingleFile(path);
+        if(media!=null&&trackDirty)ForgetTile(media.Path);
+        ForgetTile(path);
         media=loaded;order.Clear();order.AddRange(media.Tracks.Where(t=>t.Kind=="subtitle"));changes.Clear();trackDirty=false;
         loading=true;
         extended.Checked=MediaTools.IsMp4(path)&&media.Tags.Keys.Any(Mp4Metadata.IsExtendedKey);
         string ext=Path.GetExtension(path).ToLowerInvariant();
         SetPreset(ext==".m4b"?1:ext==".mp3"||ext==".m4a"?3:0);
-        loading=false;FillGrid();ShowTracks();SelectQueue();status.Text="";
+        loading=false;FillGrid();FillChapters();ShowTracks();SelectQueue();status.Text="";
       });
       if(!success)SelectQueue();
     }
     void KeepSingleFile(string path)
     {
+      ClearTiles();
       selecting=true;
       queue.Items.Clear();
       queue.Items.Add(path);
@@ -120,6 +124,7 @@ namespace MediaMetadataEditor
       string path=(string)queue.SelectedItem;
       if(media!=null&&media.Path==path&&!Discard())return;
       int index=queue.SelectedIndex;selecting=true;queue.Items.RemoveAt(index);selecting=false;
+      ForgetTile(path);
       if(media!=null&&media.Path==path){media=null;changes.Clear();trackDirty=false;}
       UpdateUI();
       if(media==null&&queue.Items.Count>0)await Open((string)queue.Items[Math.Min(index,queue.Items.Count-1)],false);
@@ -275,6 +280,8 @@ namespace MediaMetadataEditor
       string value;
       if(!changes.TryGetValue("title",out value))media.Tags.TryGetValue("title",out value);
       value=DisplayValue(value);
+      if(advanced)queue.Invalidate();
+      title.Parent.Invalidate(true);
       title.Text=String.IsNullOrWhiteSpace(value)?Path.GetFileNameWithoutExtension(media.Path):
         MediaTools.MediaExtensions.Any(ext=>value.EndsWith(ext,StringComparison.OrdinalIgnoreCase))?value.Substring(0,value.LastIndexOf('.')):value;
     }
@@ -294,9 +301,13 @@ namespace MediaMetadataEditor
         FormatDuration(TimeSpan.FromSeconds(media.Duration)):"Duration unavailable";
       string size=media.Length>=1073741824?(media.Length/1073741824d).ToString("0.0")+" GB":
         media.Length>=1048576?(media.Length/1048576d).ToString("0.0")+" MB":Math.Max(1,media.Length/1024)+" KB";
-      details.Text=Path.GetExtension(media.Path).TrimStart('.').ToUpperInvariant()+"   ·   "+size+"\n"+duration+"\n\n"+
-        media.Tracks.Count(t=>t.Kind=="audio"&&!t.Removed)+" audio   ·   "+order.Count+" subtitles\n"+
-        media.Chapters+" chapters   ·   "+media.Tracks.Count(t=>t.Cover)+" artwork";
+      var summary=new List<string>{duration+"   ·   "+size,""};
+      int sound=media.Tracks.Count(t=>t.Kind=="audio"&&!t.Removed);
+      if(sound>0)summary.Add(sound+(sound==1?" audio track":" audio tracks"));
+      if(order.Count>0)summary.Add(order.Count+(order.Count==1?" subtitle track":" subtitle tracks"));
+      if(media.Chapters>0)summary.Add(media.Chapters+(media.Chapters==1?" chapter":" chapters"));
+      if(media.Tracks.Any(t=>t.Cover))summary.Add("Cover art included");
+      details.Text=String.Join("\n",summary);
     }
     static string FormatDuration(TimeSpan time)
     {
@@ -304,6 +315,8 @@ namespace MediaMetadataEditor
     }
     void ShowTracks()
     {
+      SizeTabs();
+      if(!HasPage(activePage))SelectPage(0);
       Present(subs,order);Present(audio,media.Tracks.Where(t=>t.Kind=="audio"));updatingArt=true;
       Present(art,media.Tracks.Where(t=>t.Cover));
       if(art.SelectedIndex<0&&art.Items.Count>0)art.SelectedIndex=0;
@@ -334,7 +347,7 @@ namespace MediaMetadataEditor
     {
       if(busy!=null)return;
       if(media==null){Notice("Open a media file before adding subtitles.");return;}
-      if(Path.GetExtension(media.Path).Equals(".mp3",StringComparison.OrdinalIgnoreCase)){Notice("MP3 does not support embedded subtitles.");return;}
+      if(!SupportsSubtitles(media)){Notice("Open an MKV or MP4 file to add subtitles.");return;}
       SelectPage(1);
       var source=media;
       await Run("Reading subtitle files…",(tools,token)=>{
@@ -529,7 +542,8 @@ namespace MediaMetadataEditor
         return Path.GetFullPath(dialog.FileName);
       }
     }
-    bool Discard(){grid.EndEdit();return (changes.Count==0&&!trackDirty)||Ask("Discard unsaved edits for this file?","Unsaved edits");}
+    bool HasEdits {get{return changes.Count>0||trackDirty||(media!=null&&media.ChapterList.Any(c=>c.Changed));}}
+    bool Discard(){grid.EndEdit();return !HasEdits||Ask("Discard unsaved edits for this file?","Unsaved edits");}
     bool Ask(string text,string title)
     {
       return MessageBox.Show(this,text,title,MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;

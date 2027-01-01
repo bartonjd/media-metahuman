@@ -14,6 +14,8 @@ A portable Windows utility for editing MKV, MP4, M4A, M4B, and MP3 files. It use
 
 **Simple Mode** opens by default. Edit one file at a time in **Basic tags** and **Cover art**. Drop a JPG or PNG onto **Cover art** to add it, or confirm replacement if an image already exists. Use **Reset** to revert edits or close the file. Use **Settings** to switch dark mode on or off and choose an accent color. Icons follow the selected accent in light and dark mode. Switch to **Advanced** for the queue, full tag presets and track tools.
 
+- **Queue** shows a cover thumbnail when available, a media type badge and the file format. Advanced Mode shows the tabs that apply to the selected file. Use **Ctrl+Tab** to cycle through them.
+- **Chapters** appears in Advanced Mode when the file has chapters. Select a chapter and edit its title below the list. Press **Enter** to advance or **Restore title** to undo the selected edit. Changes stay pending until you save. The editor checks the saved titles and timing. It does not add, remove or retime chapters.
 - **Tags** has audiobook, movie and TV, and music presets. Use **All tags** to see the fields read from the source or add a custom key. Hover over a truncated value to read it or click it to open the resizable editor.
 - **Subtitles** accepts drag-and-drop files. A filename like `movie.en-US.srt` produces an English track. Duplicate names prompt you to replace the existing track, keep both, or skip the incoming track. Drag rows to change playback order.
 - **Audio** lets you remove or restore audio tracks before saving. **Artwork** displays the selected cover at its original aspect ratio. Choose **Extract** to save it or **Replace** to select a new image. Confirm **Remove** to clear a cover in either mode. Use **Extract** on the subtitle tab to export a subtitle track.
@@ -25,15 +27,17 @@ MP3 does not carry subtitle tracks. MP4-family files use timed text for new text
 
 ### Simple Mode
 
-![Cover art with icon tabs and Replace, Extract and Remove controls](simple-cover.png)
+![Simple Mode in light mode with the audiobook title, M4B format chip and editable tags](simple-tags.png)
 
-![Editing a single audiobook in Basic tags](simple-tags.png)
+![Simple Mode in dark mode with cover preview and Replace, Extract and Remove controls](simple-cover.png)
 
 ### Advanced Mode
 
-![Artwork preview with the queue and save options](advanced-cover.png)
+![Advanced Mode in light mode with the audiobook tag preset and a mixed media queue](advanced-tags.png)
 
-![Audiobook metadata fields in Advanced Mode](advanced-tags.png)
+![Advanced Mode in dark mode with chapter timestamps, an edited title and Restore title](advanced-chapters.png)
+
+![Advanced Mode in dark mode with artwork, queue thumbnails and save options](advanced-cover.png)
 
 ## Build
 

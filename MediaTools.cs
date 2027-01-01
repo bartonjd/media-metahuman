@@ -29,11 +29,19 @@ namespace MediaMetadataEditor
         }
     }
 
+    internal sealed class Chapter
+    {
+        public double Start, End;
+        public string Original, Title;
+        public bool Changed { get { return Title != Original; } }
+    }
+
     internal sealed class Media
     {
         public string Path;
         public double Duration;
-        public int Chapters;
+        public readonly List<Chapter> ChapterList = new List<Chapter>();
+        public int Chapters { get { return ChapterList.Count; } }
         public long Length;
         public DateTime WriteTime;
         public List<Track> Tracks = new List<Track>();
@@ -210,7 +218,15 @@ namespace MediaMetadataEditor
             var root = Object(json.DeserializeObject(Run(Ffprobe, args, cancel)));
             var format = Object(Get(root, "format"));
             double.TryParse(Str(format, "duration"), NumberStyles.Float, CultureInfo.InvariantCulture, out media.Duration);
-            media.Chapters = (Get(root, "chapters") as object[] ?? new object[0]).Length;
+            foreach (var entry in Get(root, "chapters") as object[] ?? new object[0])
+            {
+                var chapter = Object(entry);
+                string title = Str(new Dictionary<string,object>(Object(Get(chapter,"tags")),StringComparer.OrdinalIgnoreCase),"title");
+                var item = new Chapter { Original = title, Title = title };
+                double.TryParse(Str(chapter,"start_time"), NumberStyles.Float, CultureInfo.InvariantCulture, out item.Start);
+                double.TryParse(Str(chapter,"end_time"), NumberStyles.Float, CultureInfo.InvariantCulture, out item.End);
+                media.ChapterList.Add(item);
+            }
             foreach (var tag in Object(Get(format, "tags"))) media.Tags[tag.Key] = Convert.ToString(tag.Value, CultureInfo.InvariantCulture);
             foreach (var value in Get(root, "streams") as object[] ?? new object[0])
             {
@@ -305,6 +321,11 @@ namespace MediaMetadataEditor
             foreach (var track in mapped)
                 args.AddRange(new[] { "-map", track.External == null ? "0:" + track.Index : (++input) + ":" + track.Index });
             args.AddRange(new[] { "-map_metadata", "0", "-map_chapters", "0", "-c", "copy" });
+            // MP3 encoder delay otherwise shifts chapter boundaries on every remux.
+            if (media.Chapters > 0 && Muxer(media.Path) == "mp3") args.Add("-copyts");
+            for (int i = 0; i < media.Chapters; i++)
+                if (media.ChapterList[i].Changed)
+                    args.AddRange(new[] { "-metadata:c:" + i, "title=" + media.ChapterList[i].Title });
             for (int i = 0; i < mapped.Count; i++)
             {
                 var track = mapped[i];
@@ -469,6 +490,14 @@ namespace MediaMetadataEditor
             var expected = plan.Where(t => !t.ChapterCarrier).ToList();
             if (result.Length == 0 || result.Chapters != media.Chapters || actual.Count != expected.Count)
                 throw new InvalidOperationException("The output stream or chapter count differs from the save plan.");
+            if (media.ChapterList.Any(c => c.Changed))
+                for (int i = 0; i < media.Chapters; i++)
+                {
+                    var before = media.ChapterList[i];
+                    var after = result.ChapterList[i];
+                    if (before.Title != after.Title || Math.Abs(before.Start-after.Start) > .002 || Math.Abs(before.End-after.End) > .002)
+                        throw new InvalidOperationException("Chapter " + (i+1) + " did not retain its title or timing. The original is unchanged.");
+                }
             // Some muxers position attached pictures and attachments independently of -map order.
             foreach (var kind in expected.Select(t => t.Kind + (t.Cover ? ":cover" : "")).Distinct())
             {
