@@ -231,6 +231,7 @@ namespace MediaMetadataEditor
     sealed class FileQueue:ListBox
     {
       public Action<int,int> Reorder;
+      public Action<int,Keys> Pick;
       int start=-1,slot=-1;
       Point origin;
       public void DrawInsertion(DrawItemEventArgs e,Color color)
@@ -264,7 +265,7 @@ namespace MediaMetadataEditor
             int from=start,to=slot;
             Capture=false;
             if(!ClientRectangle.Contains(pt)||from>=Items.Count)return;
-            if(to<0)SelectedIndex=from;
+            if(to<0){if(Pick!=null)Pick(from,ModifierKeys);else SelectedIndex=from;}
             else Reorder(from,to>from?to-1:to);
             return;
           }

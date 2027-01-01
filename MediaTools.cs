@@ -388,7 +388,7 @@ namespace MediaMetadataEditor
 
         public void Save(Media media, IList<Track> subtitles, Dictionary<string, string> changes, bool extended,
             string target, bool replace, bool decode, Action<string> status, CancellationToken cancel,
-            Action<string,double> progress = null)
+            Action<string,double> progress = null, bool preserveOtherTags = false)
         {
             // Weight full-file passes separately. Never report completion before commit.
             bool video=media.Tracks.Any(t=>t.Kind=="video"&&!t.Cover);
@@ -438,6 +438,23 @@ namespace MediaMetadataEditor
                     stage("Checking source",writing+.25,0);
                     var source = Probe(media.Path, true, cancel);
                     Verify(media, source, result, plan, changes);
+                    if (preserveOtherTags)
+                    {
+                        foreach (var tag in source.Tags)
+                        {
+                            if (changes.ContainsKey(tag.Key) || new[]{"encoder","major_brand","minor_version","compatible_brands","duration"}.Contains(tag.Key,StringComparer.OrdinalIgnoreCase)) continue;
+                            string actual;
+                            result.Tags.TryGetValue(tag.Key,out actual);
+                            if ((actual??"")!=tag.Value && !Mp4NumericEquivalent(IsMp4(temp),tag.Key,actual,tag.Value))
+                                throw new InvalidOperationException("An unselected field changed during export: "+tag.Key);
+                        }
+                        for(int i=0;i<source.Chapters;i++)
+                        {
+                            var a=source.ChapterList[i];var b=result.ChapterList[i];
+                            if(a.Title!=b.Title||Math.Abs(a.Start-b.Start)>.002||Math.Abs(a.End-b.End)>.002)
+                                throw new InvalidOperationException("Chapter titles or timing changed during export.");
+                        }
+                    }
                     VerifyNewArtwork(result, plan, cancel);
                     foreach (var cover in newCovers) AssertUnchanged(cover.ArtworkSource);
                     if (replace)

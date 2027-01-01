@@ -12,7 +12,19 @@ A Windows utility for editing MKV, MP4, M4A, M4B, and MP3 files. Both editions p
 
 ## Editing media
 
-**Simple Mode** opens by default. Edit one file at a time in **Basic tags** and **Cover art**. Drop a JPG or PNG onto **Cover art** to add it, or confirm replacement if an image already exists. Use **Reset** to revert edits or close the file. Use **Settings** to switch dark mode on or off and choose an accent color. Icons follow the selected accent in light and dark mode. Switch to **Advanced** for the queue, full tag presets and track tools.
+**Simple Mode** opens by default. Edit one file at a time in **Basic tags** and **Cover art**. Drop a JPG or PNG onto **Cover art** to add it, or confirm replacement if an image already exists. Use **Reset** to revert edits or close the file. **Settings → Appearance** groups the accent colors and theme options. New users follow the Windows app theme. Existing light or dark preferences are preserved.
+
+### Batch editing
+
+1. In **Advanced**, open at least two files. Use **Ctrl+click** to select individual queue entries or **Shift+click** for a range. You can also select files inside **Batch edit**.
+2. Enter shared values and check the fields to apply. **Author / artist** writes the artist field. **Author tag** writes the separate author field. Drop a JPG or PNG on the cover button to add or replace the first cover.
+3. Choose **Review changes**. Confirm to save separate `.edited` copies beside the originals. The editor preserves existing filenames, skips matching tag-only edits, and adds successful copies to the queue. Canceling leaves completed copies in place.
+
+Batch saves check other source tags reported by FFprobe, excluding technical container fields such as the encoder, brand and duration. They also check chapter titles and timing. Files that fail verification are reported and skipped. Proprietary metadata that FFmpeg cannot read may not survive a remux. Always keep the originals.
+
+![Selecting shared fields and files in Advanced mode](batch-edit.png)
+
+### Editing tools
 
 - **Queue** shows a cover thumbnail when available, a media type badge and the file format. Drag a file to the insertion line to reorder the queue without opening it. With the sidebar queue focused, **Alt+Up** and **Alt+Down** move the selected file. Advanced Mode shows the tabs that apply to the selected file. Use **Ctrl+Tab** to cycle through them.
 - **Edits** have an accent mark beside the field name. Hover over the name to see the original value. Click the mark or press **Alt+Backspace** on a selected row to restore that field. Use **Ctrl+Z** and **Ctrl+Y** or the **Reset** menu to undo and redo. The last 50 steps are held in memory for the current file. Opening another file, saving successfully or disabling **Settings → Undo history** clears that history.

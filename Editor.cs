@@ -106,8 +106,19 @@ namespace MediaMetadataEditor
       add=ButtonOf("＋  Add files",ChooseFiles,Mint,Navy); add.Dock=DockStyle.Top; rail.Controls.Add(add,0,2);
       ListStyle(queue,Surface);
       queue.Reorder=ReorderQueue;
+      queue.Pick=PickBatch;
+      queue.KeyDown+=(s,e)=>{if(e.Control&&e.KeyCode==Keys.A){SetBatchAll();e.SuppressKeyPress=true;}};
       navTips.SetToolTip(count,"Drag files to reorder, or use Alt + Up / Down.");
-      queue.DrawItem+=(s,e)=>DrawRow(e,queue,e.Index<0?"":(string)queue.Items[e.Index],true);
+      queue.DrawItem+=(s,e)=>{
+        if(e.Index<0)return;
+        var path=(string)queue.Items[e.Index];
+        DrawRow(e,queue,path,true);
+        if(batchFiles.Contains(path)){
+          int d=Pixels(17);var r=new Rectangle(Pixels(6),e.Bounds.Top+Pixels(5),d,d);
+          using(var b=new SolidBrush(Mint))e.Graphics.FillEllipse(b,r);
+          MenuTheme.Tick(e.Graphics,r,Navy);
+        }
+      };
       FormClosed+=(s,e)=>ClearTiles();
       queue.MouseMove+=(s,e)=>{
         int row=queue.IndexFromPoint(e.Location);
@@ -166,6 +177,8 @@ namespace MediaMetadataEditor
       compactBar.Controls.AddRange(new Control[]{openButton,resetButton});
       compactQueue=ButtonOf("▣  Queue",ChooseQueued,Canvas,Ink);
       compactBar.Controls.Add(compactQueue);
+      batchButton=ButtonOf("▣  Batch edit",BatchEdit,Canvas,Ink);
+      compactBar.Controls.Add(batchButton);
       var preferences=ButtonOf("⚙  Settings",ShowSettings,Canvas,Ink);
       compactBar.Controls.Add(preferences);
       settingsButton=preferences;
@@ -182,11 +195,11 @@ namespace MediaMetadataEditor
           var values=File.ReadAllLines(PalettePath);
           int index;
           if(values.Length>0&&Int32.TryParse(values[0],out index)&&index>=0&&index<names.Length)saved=index;
-          night=values.Length>1&&values[1]=="dark";
+          if(values.Length>1&&(values[1]=="dark"||values[1]=="light"))themeMode=values[1];
           historyEnabled=values.Length<3||values[2]!="no-history";
         }
       }catch(IOException){}catch(UnauthorizedAccessException){}
-      ApplyPalette(saved);
+      night=UseDarkTheme();ApplyPalette(saved);
       HandleCreated+=(s,e)=>ThemeTitle(this);ThemeTitle(this);
             ToggleMode(false);
       BindDrop(this);
@@ -294,14 +307,35 @@ namespace MediaMetadataEditor
       }
       protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e){
         e.TextColor=e.Item.Enabled&&!(e.Item is ToolStripLabel)?Ink:Muted;
+        var rect=e.TextRectangle;
+        e.TextRectangle=new Rectangle(rect.X,0,rect.Width,e.Item.Height);
+        e.TextFormat|=TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter;
         base.OnRenderItemText(e);
       }
-      protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e){
+      protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e){
+        e.ArrowColor=Ink;base.OnRenderArrow(e);
+      }
+      protected override void OnRenderItemImage(ToolStripItemImageRenderEventArgs e){
+        if(!(e.Item.Tag is Color)){base.OnRenderItemImage(e);return;}
         var r=e.ImageRectangle;
-        float d=Math.Min(r.Width,r.Height);
+        int d=Math.Min(r.Width,r.Height)-2;
+        var circle=new Rectangle(r.Left+(r.Width-d)/2,(e.Item.Height-d)/2,d,d);
         e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using(var pen=new Pen(Ink,Math.Max(2f,d*.12f))){
-          e.Graphics.DrawLines(pen,new[]{new PointF(r.Left+d*.12f,r.Top+d*.52f),new PointF(r.Left+d*.38f,r.Top+d*.78f),new PointF(r.Left+d*.9f,r.Top+d*.2f)});
+        using(var brush=new SolidBrush((Color)e.Item.Tag))e.Graphics.FillEllipse(brush,circle);
+        if(((ToolStripMenuItem)e.Item).Checked)Tick(e.Graphics,circle,Navy);
+      }
+      protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e){
+        if(e.Item.Tag is Color){OnRenderItemImage(e);return;}
+        var r=e.ImageRectangle;
+        r.Y=(e.Item.Height-r.Height)/2;
+        Tick(e.Graphics,r,Ink);
+      }
+      public static void Tick(Graphics g,Rectangle r,Color color){
+        float d=Math.Min(r.Width,r.Height);
+        g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using(var pen=new Pen(color,Math.Max(1.5f,d*.115f))){
+          pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+          g.DrawLines(pen,new[]{new PointF(r.Left+d*.23f,r.Top+d*.52f),new PointF(r.Left+d*.43f,r.Top+d*.71f),new PointF(r.Left+d*.77f,r.Top+d*.31f)});
         }
       }
       protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e){
@@ -331,7 +365,7 @@ namespace MediaMetadataEditor
       }).Enabled=HasEdits;
       menu.Items.Add(advanced?"Clear queue":"Close file",null,(s,e)=>{
         if(busy!=null||!Discard())return;
-        selecting=true;queue.Items.Clear();selecting=false;ClearTiles();
+        selecting=true;queue.Items.Clear();selecting=false;ClearTiles();batchFiles.Clear();
         ClearHistory();media=null;changes.Clear();trackDirty=false;order.Clear();
         loading=true;grid.Rows.Clear();loading=false;
         art.Items.Clear();audio.Items.Clear();subs.Items.Clear();
@@ -353,14 +387,33 @@ namespace MediaMetadataEditor
       int value=night?1:0;
       DwmSetWindowAttribute(form.Handle,20,ref value,4);
     }
+    string themeMode="system";
+    bool UseDarkTheme(){
+      if(themeMode!="system")return themeMode=="dark";
+      try{return Convert.ToInt32(Microsoft.Win32.Registry.GetValue(
+        @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1)??1)==0;}
+      catch(System.Security.SecurityException){return false;}
+      catch(UnauthorizedAccessException){return false;}
+    }
+    protected override void WndProc(ref Message m){
+      base.WndProc(ref m);
+      if(m.Msg==0x1A&&themeMode=="system"&&Visible&&!Disposing&&!IsDisposed&&night!=UseDarkTheme()){
+        night=UseDarkTheme();ApplyPalette(palette);
+      }
+    }
     void SaveTheme(int choice){
+      night=UseDarkTheme();
       ApplyPalette(choice);
       try{
         Directory.CreateDirectory(Path.GetDirectoryName(settings));
-        File.WriteAllLines(PalettePath,new[]{choice.ToString(),night?"dark":"light",historyEnabled?"history":"no-history"});
+        File.WriteAllLines(PalettePath,new[]{choice.ToString(),themeMode,historyEnabled?"history":"no-history"});
       }catch(IOException ex){Notice(ex.Message);}catch(UnauthorizedAccessException ex){Notice(ex.Message);}
     }
     void ShowSettings()
+    {
+      SettingsMenu().Show(settingsButton,0,settingsButton.Height);
+    }
+    ContextMenuStrip SettingsMenu()
     {
       var menu=NewMenu();
       menu.Items.Add("Set up FFmpeg…",null,(s,e)=>ChooseTools());
@@ -368,29 +421,28 @@ namespace MediaMetadataEditor
       historyItem.Click+=(s,e)=>{historyEnabled=!historyEnabled;ClearHistory();SaveTheme(palette);};
       menu.Items.Add(historyItem);
       menu.Items.Add(new ToolStripSeparator());
-      var darkItem=new ToolStripMenuItem(night?"Dark mode    ✓":"Dark mode");
-      darkItem.Click+=(s,e)=>{night=!night;SaveTheme(palette);};
-      menu.Items.Add(darkItem);
-      menu.Items.Add(new ToolStripLabel("Accent color"){ForeColor=Muted});
+      var appearance=new ToolStripMenuItem("Appearance");
+      var sub=NewMenu();appearance.DropDown=sub;menu.Items.Add(appearance);
+      foreach(string key in new[]{"system","light","dark"}){
+        string modeKey=key;
+        var theme=new ToolStripMenuItem(key=="system"?"Use Windows setting":key=="light"?"Light":"Dark"){Checked=themeMode==key};
+        theme.Click+=(s,e)=>{themeMode=modeKey;SaveTheme(palette);};
+        sub.Items.Add(theme);
+      }
+      sub.Items.Add(new ToolStripSeparator());
+      sub.Items.Add(new ToolStripLabel("Accent color"){ForeColor=Muted});
       for(int i=0;i<names.Length;i++){
         int choice=i;
         var item=new ToolStripMenuItem(names[i].Replace("&","&&")){Checked=i==palette};
         var dot=new Bitmap(Pixels(16),Pixels(16));
-        using(var g=Graphics.FromImage(dot))
-        using(var brush=new SolidBrush(Accent(i))){
-          g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-          g.FillEllipse(brush,1,1,dot.Width-2,dot.Height-2);
-        }
-        item.Image=dot;
-        item.Checked=false;
-        if(i==palette)item.Text+="   ✓";
+        item.Image=dot;item.Tag=Accent(i);
         item.Disposed+=(s,e)=>dot.Dispose();
         item.ForeColor=Ink;item.BackColor=Surface;
         item.Click+=(s,e)=>SaveTheme(choice);
-        menu.Items.Add(item);
+        sub.Items.Add(item);
       }
-      menu.Closed+=(s,e)=>BeginInvoke(new Action(menu.Dispose));
-      menu.Show(settingsButton,0,settingsButton.Height);
+      menu.Closed+=(s,e)=>BeginInvoke(new Action(()=>{sub.Dispose();menu.Dispose();}));
+      return menu;
     }
 
     static Color Accent(int i)
@@ -461,6 +513,7 @@ namespace MediaMetadataEditor
         root.RowStyles[2].Height=stacked?Pixels(82):Pixels(53);
         sidebar.Visible=showSidebar;inspector.Visible=showInspector;compactBar.Visible=true;
         openButton.Visible=!showSidebar;compactQueue.Visible=advanced&&!showSidebar;
+        batchButton.Visible=advanced;
         var detailsButton=compactBar.Controls.Cast<Control>().First(c=>c.Text.Contains("Details"));
         detailsButton.Visible=advanced&&!showInspector;
         int barWidth=ClientSize.Width-(showSidebar?Pixels(218):0);

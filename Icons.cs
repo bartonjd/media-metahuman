@@ -90,6 +90,7 @@ namespace MediaMetadataEditor {
     }
     static int Symbol(string text){
       if(String.IsNullOrEmpty(text))return -1;
+      if(text.StartsWith("▣  Batch edit",StringComparison.Ordinal))return 15;
       if(text[0]=='✎')return 3;
       if(text[0]=='▰')return 2;
       if(text[0]=='✓'&&!text.Contains("Save"))return 14;

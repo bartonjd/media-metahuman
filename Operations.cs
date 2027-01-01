@@ -111,6 +111,7 @@ namespace MediaMetadataEditor
     }
     void KeepSingleFile(string path)
     {
+      batchFiles.Clear();
       ClearTiles();
       selecting=true;
       queue.Items.Clear();
@@ -127,6 +128,7 @@ namespace MediaMetadataEditor
       string path=(string)queue.SelectedItem;
       if(media!=null&&media.Path==path&&!Discard())return;
       int index=queue.SelectedIndex;selecting=true;queue.Items.RemoveAt(index);selecting=false;
+      batchFiles.Remove(path);
       ForgetTile(path);
       if(media!=null&&media.Path==path){ClearHistory();media=null;changes.Clear();trackDirty=false;}
       UpdateUI();
@@ -295,6 +297,7 @@ namespace MediaMetadataEditor
       if(resetButton.Visible!=ready){resetButton.Visible=ready;ApplyResponsiveLayout();}resetButton.Enabled=openButton.Enabled=!running;welcome.Visible=!ready;work.Visible=ready;
       if(ready)work.BringToFront();else welcome.BringToFront();
       work.Enabled=queue.Enabled=configure.Enabled=add.Enabled=!running;
+      batchButton.Enabled=!running&&queue.Items.Count>=2;
       save.Visible=replace.Visible=ready&&!running;
       save.Enabled=replace.Enabled=decode.Enabled=ready&&!running;
       extended.Enabled=ready&&!running&&MediaTools.IsMp4(media.Path);
