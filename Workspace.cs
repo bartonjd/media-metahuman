@@ -47,7 +47,7 @@ namespace MediaMetadataEditor
       fields=ButtonOf(presetNames[0]+"  ▾",PickPreset,Surface,Ink);
       tools.Controls.Add(fields);
       customTagButton=ButtonOf("＋  Custom tag",CustomTag,Canvas,Ink); tools.Controls.Add(customTagButton);
-      tools.Controls.Add(ButtonOf("⟲  Reset tags",()=>{grid.EndEdit();changes.Clear();FillGrid();RefreshTitle();},Canvas,Ink));
+      tools.Controls.Add(ButtonOf("⟲  Reset tags",()=>{grid.EndEdit();if(changes.Count>0)Remember("tag reset");changes.Clear();FillGrid();RefreshTitle();EditStatus();},Canvas,Ink));
       tagLayout.Controls.Add(tools,0,0);
       SetupGrid();
       gridFrame.Controls.Add(grid);
@@ -423,6 +423,7 @@ namespace MediaMetadataEditor
       var selected=art.SelectedItem as Track;
       if(busy!=null||media==null||selected==null)return;
       if(!Ask("Remove the selected cover art? This change will apply when you save.","Remove cover art"))return;
+      Remember("cover removal");
       media.Tracks.Remove(selected);
       ForgetTile(media.Path);
       trackDirty=true;
@@ -576,14 +577,17 @@ namespace MediaMetadataEditor
         if(c!=null)chapterTitle.Text=DisplayValue(c.Original);
       },RailButton,Ink);
       chapterRows.SelectedIndexChanged+=(s,e)=>{
+        typingChapter=null;
         var c=chapterRows.SelectedItem as Chapter;if(c==null)return;
         syncingTitle=true;chapterTitle.Text=DisplayValue(c.Title);syncingTitle=false;
         chapterLabel.Text="Chapter "+(chapterRows.SelectedIndex+1)+" of "+chapterRows.Items.Count+"   ·   Title";
         undoChapter.Enabled=c.Changed;
       };
       chapterTitle.Font=new Font("Segoe UI Semibold",12);
+      chapterTitle.Leave+=(s,e)=>typingChapter=null;
       chapterTitle.TextChanged+=(s,e)=>{
         var c=chapterRows.SelectedItem as Chapter;if(c==null||syncingTitle)return;
+        Remember("chapter title",c);
         c.Title=chapterTitle.Text==DisplayValue(c.Original)?c.Original:StoredValue(c.Original,chapterTitle.Text);
         undoChapter.Enabled=c.Changed;chapterRows.Invalidate();
         if(busy==null)status.Text=HasEdits?"Unsaved changes":"";
@@ -679,6 +683,15 @@ namespace MediaMetadataEditor
       grid.ColumnHeadersDefaultCellStyle.Padding=new Padding(5,0,5,0);
       grid.SizeChanged+=(s,e)=>FitFieldNames();
       grid.ShowCellToolTips=true;
+      grid.RowPostPaint+=(s,e)=>{
+        var key=grid.Rows[e.RowIndex].Tag as string;
+        if(key==null||!changes.ContainsKey(key))return;
+        var cell=grid.GetCellDisplayRectangle(0,e.RowIndex,true);
+        var mark=new Rectangle(cell.Left+Pixels(4),cell.Top+Pixels(6),Pixels(4),cell.Height-Pixels(12));
+        if(mark.Height<=0)return;
+        using(var shape=Rounded(mark,Pixels(2)))
+        using(var brush=new SolidBrush(night?Mint:Teal))e.Graphics.FillPath(brush,shape);
+      };
       grid.CellFormatting+=(s,e)=>{
         if(e.ColumnIndex==1&&e.RowIndex>=0)
           e.CellStyle.BackColor=(e.RowIndex&1)==0?Surface:valueStripe;
@@ -686,6 +699,11 @@ namespace MediaMetadataEditor
       grid.CellToolTipTextNeeded+=(s,e)=>{
         if(e.RowIndex<0||e.ColumnIndex<0)return;
         var cell=grid.Rows[e.RowIndex].Cells[e.ColumnIndex];
+        var key=grid.Rows[e.RowIndex].Tag as string;
+        if(e.ColumnIndex==0&&key!=null&&changes.ContainsKey(key)){
+          string original;media.Tags.TryGetValue(key,out original);
+          e.ToolTipText="Click the accent mark to restore  ·  "+(String.IsNullOrEmpty(original)?"(empty)":DisplayValue(original));return;
+        }
         string value=Convert.ToString(cell.Value);
         if(value.Length>0&&(value.Contains("\n")||TextRenderer.MeasureText(value,grid.Font).Width+Pixels(16)>cell.Size.Width))
           e.ToolTipText=value;
@@ -701,6 +719,19 @@ namespace MediaMetadataEditor
       grid.CellEndEdit+=(s,e)=>{
         if(loading||media==null||e.RowIndex<0||e.ColumnIndex!=1)return;
         var row=grid.Rows[e.RowIndex];SetTag((string)row.Tag,Convert.ToString(row.Cells[1].Value));
+      };
+      grid.CellMouseMove+=(s,e)=>{
+        grid.Cursor=e.RowIndex>=0&&e.ColumnIndex==0&&e.X<Pixels(15)&&changes.ContainsKey(grid.Rows[e.RowIndex].Tag as string??"")
+          ?Cursors.Hand:Cursors.Default;
+      };
+      grid.CellMouseLeave+=(s,e)=>grid.Cursor=Cursors.Default;
+      grid.CellMouseClick+=(s,e)=>{
+        if(e.Button==MouseButtons.Left&&e.RowIndex>=0&&e.ColumnIndex==0&&e.X<Pixels(15))RestoreField(e.RowIndex);
+      };
+      grid.KeyDown+=(s,e)=>{
+        if(e.Alt&&e.KeyCode==Keys.Back&&grid.CurrentCell!=null){
+          RestoreField(grid.CurrentCell.RowIndex);e.SuppressKeyPress=true;
+        }
       };
       grid.CellClick+=(s,e)=>{
         if(e.RowIndex<0||e.ColumnIndex!=1)return;
@@ -732,11 +763,28 @@ namespace MediaMetadataEditor
       }
       grid.ClearSelection();loading=false;FitFieldNames();
     }
+    void RestoreField(int index)
+    {
+      if(media==null||busy!=null||index<0||index>=grid.Rows.Count)return;
+      grid.EndEdit();
+      var row=grid.Rows[index];var key=row.Tag as string;
+      if(key==null||!changes.ContainsKey(key))return;
+      Remember("field restore");
+      changes.Remove(key);
+      string old;media.Tags.TryGetValue(key,out old);
+      row.Cells[1].Value=DisplayValue(old);
+      grid.InvalidateRow(index);RefreshTitle();EditStatus();
+    }
     void SetTag(string key,string value)
     {
       string old;media.Tags.TryGetValue(key,out old);value=value??"";
+      string current;if(!changes.TryGetValue(key,out current))current=old;
+      if(DisplayValue(current)==value)return;
+      Remember("tag edit");
       if(DisplayValue(old)==value)changes.Remove(key);else changes[key]=StoredValue(old,value);if(key.Equals("title",StringComparison.OrdinalIgnoreCase))RefreshTitle();
+      grid.Invalidate();EditStatus();
     }
+    void EditStatus(){if(busy==null)status.Text=HasEdits?"Unsaved changes":"";}
     void CustomTag()
     {
       if(media==null)return;

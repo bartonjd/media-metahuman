@@ -1,0 +1,27 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Media Metahuman" Manufacturer="bartonjd" Version="$(var.Version)"
+           UpgradeCode="67038BB2-1536-4F01-A837-31CA130B53C6" Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Media Metahuman is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="AppIcon.ico" SourceFile="Metahuman-M.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/bartonjd/media-metahuman" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Media Metahuman">
+          <Component Id="Editor" Guid="A08FA5D8-061E-49EE-A49D-172009C00F52">
+            <RegistryValue Root="HKCU" Key="Software\bartonjd\Media Metahuman" Name="Version" Type="string" Value="[ProductVersion]" KeyPath="yes" />
+            <File Id="EditorExe" Source="$(var.Binary)" />
+            <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="Media Metahuman"
+                      Target="[#EditorExe]" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon.ico" />
+            <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <Feature Id="Application" Title="Media Metahuman" Level="1">
+      <ComponentRef Id="Editor" />
+    </Feature>
+  </Package>
+</Wix>

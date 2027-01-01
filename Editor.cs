@@ -21,7 +21,8 @@ namespace MediaMetadataEditor
     static Color RailButton=Color.FromArgb(32,66,77);
     static Color Navy=Color.FromArgb(16,43,54), Ink=Color.FromArgb(20,47,59), Muted=Color.FromArgb(75,107,119),
       Teal=Color.FromArgb(6,119,103), Mint=Color.FromArgb(81,223,189), Canvas=Color.FromArgb(243,247,247), White=Color.White;
-    readonly ListBox queue=new ListBox(), subs=new ListBox(), audio=new ListBox(), art=new ListBox();
+    readonly FileQueue queue=new FileQueue();
+    readonly ListBox subs=new ListBox(), audio=new ListBox(), art=new ListBox();
     readonly List<Track> order=new List<Track>();
     readonly Dictionary<string,string> changes=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
     readonly DataGridView grid=new DataGridView();
@@ -60,7 +61,7 @@ namespace MediaMetadataEditor
     Badge welcomeBadge;
     bool applyingLayout, advanced;
     Button mode, compactQueue;
-    readonly ProgressBar progress=new ProgressBar{Style=ProgressBarStyle.Marquee,Height=5,Width=78,Visible=false};
+    readonly SaveProgress progress=new SaveProgress{Dock=DockStyle.Fill,Margin=Padding.Empty,Visible=false};
     readonly string settings=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MediaMetadataEditor","ffmpeg-folder.txt");
     Media media;
     CancellationTokenSource busy;
@@ -104,6 +105,8 @@ namespace MediaMetadataEditor
       rail.Controls.Add(brand,0,0); rail.Controls.Add(count,0,1);
       add=ButtonOf("＋  Add files",ChooseFiles,Mint,Navy); add.Dock=DockStyle.Top; rail.Controls.Add(add,0,2);
       ListStyle(queue,Surface);
+      queue.Reorder=ReorderQueue;
+      navTips.SetToolTip(count,"Drag files to reorder, or use Alt + Up / Down.");
       queue.DrawItem+=(s,e)=>DrawRow(e,queue,e.Index<0?"":(string)queue.Items[e.Index],true);
       FormClosed+=(s,e)=>ClearTiles();
       queue.MouseMove+=(s,e)=>{
@@ -130,7 +133,12 @@ namespace MediaMetadataEditor
       inspector.Controls.Add(decode,0,3); inspector.Controls.Add(extended,0,4);
       var note=LabelOf("Extended MP4 tags use mdta. Some players only display traditional tags.",9,Muted);
       note.Dock=DockStyle.Fill; inspector.Controls.Add(note,0,5);
-      extended.CheckedChanged+=(s,e)=>{if(!loading && media!=null) trackDirty=true;};
+      extended.CheckedChanged+=(s,e)=>{
+        if(loading||media==null)return;
+        Remember("extended tags");
+        if(historyEnabled)undo.Last().Extended=!extended.Checked;
+        trackDirty=true;
+      };
 
       footer=new TableLayoutPanel{Dock=DockStyle.Fill,BackColor=Surface,Margin=Padding.Empty,Padding=new Padding(10,5,8,4),ColumnCount=2,RowCount=2};
       footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -175,6 +183,7 @@ namespace MediaMetadataEditor
           int index;
           if(values.Length>0&&Int32.TryParse(values[0],out index)&&index>=0&&index<names.Length)saved=index;
           night=values.Length>1&&values[1]=="dark";
+          historyEnabled=values.Length<3||values[2]!="no-history";
         }
       }catch(IOException){}catch(UnauthorizedAccessException){}
       ApplyPalette(saved);
@@ -184,6 +193,12 @@ namespace MediaMetadataEditor
       foreach(var page in fullTabs.Where(p=>p.Parent==null))BindDrop(page);
       KeyDown+=(s,e)=>{
         if(busy!=null) return;
+        if(historyEnabled&&e.Control&&!grid.IsCurrentCellInEditMode&&(e.KeyCode==Keys.Z||e.KeyCode==Keys.Y)){
+          StepHistory(e.KeyCode==Keys.Y||e.Shift);e.SuppressKeyPress=true;return;
+        }
+        if(e.Alt&&queue.Focused&&(e.KeyCode==Keys.Up||e.KeyCode==Keys.Down)){
+          ReorderQueue(queue.SelectedIndex,queue.SelectedIndex+(e.KeyCode==Keys.Up?-1:1));e.SuppressKeyPress=true;
+        }
         if(e.Control&&e.KeyCode==Keys.Tab&&media!=null&&busy==null){
           int next=activePage;
           do{next=(next+(e.Shift?nav.Length-1:1))%nav.Length;}while(!HasPage(next));
@@ -306,13 +321,18 @@ namespace MediaMetadataEditor
       if(media==null||busy!=null)return;
       grid.EndEdit();
       var menu=NewMenu();
+      if(historyEnabled){
+        menu.Items.Add("Undo"+(undo.Count>0?" "+undo.Last().Label:"")+"    Ctrl+Z",null,(s,e)=>StepHistory(false)).Enabled=undo.Count>0;
+        menu.Items.Add("Redo"+(redo.Count>0?" "+redo.Last().Label:"")+"    Ctrl+Y",null,(s,e)=>StepHistory(true)).Enabled=redo.Count>0;
+        menu.Items.Add(new ToolStripSeparator());
+      }
       menu.Items.Add("Revert edits",null,async(s,e)=>{
         if(media!=null&&busy==null&&Discard())await Open(media.Path,true);
       }).Enabled=HasEdits;
       menu.Items.Add(advanced?"Clear queue":"Close file",null,(s,e)=>{
         if(busy!=null||!Discard())return;
         selecting=true;queue.Items.Clear();selecting=false;ClearTiles();
-        media=null;changes.Clear();trackDirty=false;order.Clear();
+        ClearHistory();media=null;changes.Clear();trackDirty=false;order.Clear();
         loading=true;grid.Rows.Clear();loading=false;
         art.Items.Clear();audio.Items.Clear();subs.Items.Clear();
         SelectPage(0);status.Text="";UpdateUI();
@@ -337,13 +357,16 @@ namespace MediaMetadataEditor
       ApplyPalette(choice);
       try{
         Directory.CreateDirectory(Path.GetDirectoryName(settings));
-        File.WriteAllLines(PalettePath,new[]{choice.ToString(),night?"dark":"light"});
+        File.WriteAllLines(PalettePath,new[]{choice.ToString(),night?"dark":"light",historyEnabled?"history":"no-history"});
       }catch(IOException ex){Notice(ex.Message);}catch(UnauthorizedAccessException ex){Notice(ex.Message);}
     }
     void ShowSettings()
     {
       var menu=NewMenu();
       menu.Items.Add("Set up FFmpeg…",null,(s,e)=>ChooseTools());
+      var historyItem=new ToolStripMenuItem("Undo history"){Checked=historyEnabled,Enabled=busy==null};
+      historyItem.Click+=(s,e)=>{historyEnabled=!historyEnabled;ClearHistory();SaveTheme(palette);};
+      menu.Items.Add(historyItem);
       menu.Items.Add(new ToolStripSeparator());
       var darkItem=new ToolStripMenuItem(night?"Dark mode    ✓":"Dark mode");
       darkItem.Click+=(s,e)=>{night=!night;SaveTheme(palette);};
@@ -435,7 +458,7 @@ namespace MediaMetadataEditor
         root.ColumnStyles[0].Width=showSidebar?Pixels(218):0;
         root.ColumnStyles[2].Width=showInspector?Pixels(232):0;
 
-        root.RowStyles[2].Height=stacked?Pixels(72):Pixels(53);
+        root.RowStyles[2].Height=stacked?Pixels(82):Pixels(53);
         sidebar.Visible=showSidebar;inspector.Visible=showInspector;compactBar.Visible=true;
         openButton.Visible=!showSidebar;compactQueue.Visible=advanced&&!showSidebar;
         var detailsButton=compactBar.Controls.Cast<Control>().First(c=>c.Text.Contains("Details"));
@@ -451,7 +474,7 @@ namespace MediaMetadataEditor
         welcomeBadge.Visible=ClientSize.Height>=Pixels(410);
         welcomeFormats.Visible=ClientSize.Height>=Pixels(370);
         footer.RowStyles[0].SizeType=stacked?SizeType.Absolute:SizeType.Percent;
-        footer.RowStyles[0].Height=stacked?Pixels(23):100;
+        footer.RowStyles[0].Height=stacked?Pixels(32):100;
         footer.RowStyles[1].SizeType=stacked?SizeType.Percent:SizeType.Absolute;
         footer.RowStyles[1].Height=stacked?100:0;
         footer.SetCellPosition(footerActions,new TableLayoutPanelCellPosition(stacked?0:1,stacked?1:0));
@@ -475,7 +498,13 @@ namespace MediaMetadataEditor
       if(busy!=null||queue.Items.Count==0)return;
       using(var dialog=Dialog("File queue",new Size(390,260))){
         var layout=Rows(Surface,12,-1,42);
-        var items=new ListBox();
+        var items=new FileQueue();
+        items.Reorder=(from,to)=>{
+          if(from==to)return;
+          var selected=items.SelectedItem;
+          var path=items.Items[from];items.Items.RemoveAt(from);items.Items.Insert(to,path);
+          items.SelectedItem=selected;
+        };
         ListStyle(items,Surface);
         items.ItemHeight=Pixels(62);
         items.DrawItem+=(s,e)=>DrawRow(e,items,e.Index<0?"":(string)items.Items[e.Index],true);
@@ -484,8 +513,11 @@ namespace MediaMetadataEditor
         items.SelectedIndex=Math.Max(0,queue.SelectedIndex);
         items.DoubleClick+=(s,e)=>dialog.DialogResult=DialogResult.OK;
         layout.Controls.Add(items,0,0);DialogActions(dialog,layout,1);dialog.Controls.Add(layout);
-        if(ShowEditorDialog(dialog)==DialogResult.OK&&items.SelectedIndex>=0)
+        if(ShowEditorDialog(dialog)==DialogResult.OK&&items.SelectedIndex>=0){
+          var paths=items.Items.Cast<string>().ToArray();
+          if(!paths.SequenceEqual(queue.Items.Cast<string>())){Remember("queue move",null,true);ApplyOrder(paths);}
           queue.SelectedIndex=items.SelectedIndex;
+        }
       }
     }
 
@@ -559,7 +591,7 @@ namespace MediaMetadataEditor
         using(var brush=new SolidBrush(Mint))e.Graphics.FillPath(brush,path);
       }
       var label=Rectangle.Inflate(e.Bounds,-Pixels(10),0);
-      if(dark){DrawQueueTile(e.Graphics,list,text,label,bg);return;}
+      if(dark){DrawQueueTile(e.Graphics,list,text,label,bg);((FileQueue)list).DrawInsertion(e,Mint);return;}
       if(list==audio||list==art){
         int side=Pixels(21);
         DrawIcon(e.Graphics,list==audio?13:1,new Rectangle(label.X,label.Y+(label.Height-side)/2,side,side));

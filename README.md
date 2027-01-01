@@ -2,11 +2,11 @@
 
 Metadata editing for regular humans.
 
-A portable Windows utility for editing MKV, MP4, M4A, M4B, and MP3 files. It uses the Windows desktop runtime and processes media locally through FFmpeg.
+A Windows utility for editing MKV, MP4, M4A, M4B, and MP3 files. Both editions process media locally through FFmpeg.
 
 ## Getting started
 
-1. Download `MediaMetadataEditor.exe` from [Releases](https://github.com/bartonjd/media-metahuman/releases/latest).
+1. Choose the [standalone EXE](https://github.com/bartonjd/media-metahuman/releases/latest/download/MediaMetadataEditor.exe) to run directly or the [Windows x64 installer](https://github.com/bartonjd/media-metahuman/releases/latest/download/MediaMetahuman-x64.msi) for a Start menu shortcut and removal through Windows Settings. The installer runs for the current user. Both editions share your preferences and require FFmpeg and FFprobe.
 2. In **Settings**, select **Set up FFmpeg**, then choose **Install with WinGet**. Windows asks for administrator approval, and the editor finds both tools after installation. If you already have FFmpeg, paste its `bin` folder path (including `%LOCALAPPDATA%` paths), use **Browse AppData**, or get a [Windows build](https://ffmpeg.org/download.html#build-windows).
 3. Drop one file into Simple Mode. Choose **Advanced** to queue multiple files.
 
@@ -14,7 +14,10 @@ A portable Windows utility for editing MKV, MP4, M4A, M4B, and MP3 files. It use
 
 **Simple Mode** opens by default. Edit one file at a time in **Basic tags** and **Cover art**. Drop a JPG or PNG onto **Cover art** to add it, or confirm replacement if an image already exists. Use **Reset** to revert edits or close the file. Use **Settings** to switch dark mode on or off and choose an accent color. Icons follow the selected accent in light and dark mode. Switch to **Advanced** for the queue, full tag presets and track tools.
 
-- **Queue** shows a cover thumbnail when available, a media type badge and the file format. Advanced Mode shows the tabs that apply to the selected file. Use **Ctrl+Tab** to cycle through them.
+- **Queue** shows a cover thumbnail when available, a media type badge and the file format. Drag a file to the insertion line to reorder the queue without opening it. With the sidebar queue focused, **Alt+Up** and **Alt+Down** move the selected file. Advanced Mode shows the tabs that apply to the selected file. Use **Ctrl+Tab** to cycle through them.
+- **Edits** have an accent mark beside the field name. Hover over the name to see the original value. Click the mark or press **Alt+Backspace** on a selected row to restore that field. Use **Ctrl+Z** and **Ctrl+Y** or the **Reset** menu to undo and redo. The last 50 steps are held in memory for the current file. Opening another file, saving successfully or disabling **Settings → Undo history** clears that history.
+- **Review changes** shows the destination, old and new field values, chapter edits and track changes before saving. Choose **Back to editing** to keep working. Replacing a file requires checking the acknowledgment box.
+- **Save progress** shows the current step and an estimated time remaining when timing data is available. Estimates can change as the editor moves from writing to verification.
 - **Chapters** appears in Advanced Mode when the file has chapters. Select a chapter and edit its title below the list. Press **Enter** to advance or **Restore title** to undo the selected edit. Changes stay pending until you save. The editor checks the saved titles and timing. It does not add, remove or retime chapters.
 - **Tags** has audiobook, movie and TV, and music presets. Use **All tags** to see the fields read from the source or add a custom key. Hover over a truncated value to read it or click it to open the resizable editor.
 - **Subtitles** accepts drag-and-drop files. A filename like `movie.en-US.srt` produces an English track. Duplicate names prompt you to replace the existing track, keep both, or skip the incoming track. Drag rows to change playback order.
@@ -41,4 +44,4 @@ MP3 does not carry subtitle tracks. MP4-family files use timed text for new text
 
 ## Build
 
-Run `build.ps1` in Windows PowerShell with the 64-bit .NET Framework compiler installed. The output is a single x64 executable. The release includes a SHA-256 checksum for the unsigned binary.
+Run `build.ps1` in Windows PowerShell with the 64-bit .NET Framework compiler installed for a standalone build. To build both editions, install WiX Toolset 4 and run `.\package.ps1` with `wix` on PATH, or supply `-WixDll` with the path to `wix.dll` and a compatible .NET runtime. The script reads the version from `AssemblyInfo.cs` and writes the EXE, MSI and one SHA-256 checksum per download to `release\v<version>`. Publish those four files. Both downloads are unsigned.

@@ -20,6 +20,12 @@ namespace MediaMetadataEditor
         public long Packets = -1;
         public bool Cover, Removed;
         public string[] Flags = new string[0];
+        public Track Copy()
+        {
+            var copy=(Track)MemberwiseClone();
+            copy.Flags=(string[])Flags.Clone();
+            return copy;
+        }
         public override string ToString()
         {
             string name = String.IsNullOrWhiteSpace(Name) ? (Kind == "subtitle" ? LanguageNames.Display(Language) : "") : Name;
@@ -166,9 +172,10 @@ namespace MediaMetadataEditor
                 m.Groups[1].Success ? m.Groups[1].Value + m.Groups[1].Value + "\\\"" : m.Value + m.Value) + "\"";
         }
 
-        internal static string Run(string executable, IEnumerable<string> args, CancellationToken cancel)
+        internal static string Run(string executable, IEnumerable<string> args, CancellationToken cancel, Action<double> elapsed = null)
         {
             cancel.ThrowIfCancellationRequested();
+            if (elapsed != null) args = new[]{"-nostats","-progress","pipe:1"}.Concat(args);
             using (var process = new Process())
             {
                 process.StartInfo = new ProcessStartInfo(executable, String.Join(" ", args.Select(Quote)))
@@ -180,14 +187,30 @@ namespace MediaMetadataEditor
                 process.Start();
                 using (cancel.Register(() => { try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { } }))
                 {
-                    var stdout = process.StandardOutput.ReadToEndAsync();
                     var stderr = process.StandardError.ReadToEndAsync();
+                    string output;
+                    if (elapsed == null) output = process.StandardOutput.ReadToEnd();
+                    else
+                    {
+                        // Only used with file, null and streamhash outputs. Keep hash records
+                        // separate from FFmpeg's key=value progress lines.
+                        var records = new StringBuilder();
+                        string line;
+                        while ((line = process.StandardOutput.ReadLine()) != null)
+                        {
+                            long micros;
+                            if (line.StartsWith("out_time_us=", StringComparison.Ordinal) &&
+                                long.TryParse(line.Substring(12), out micros)) elapsed(micros / 1000000.0);
+                            else if (!Regex.IsMatch(line, @"^[a-zA-Z_0-9]+=")) records.AppendLine(line);
+                        }
+                        output = records.ToString();
+                    }
                     process.WaitForExit();
                     string error = stderr.GetAwaiter().GetResult().Trim();
                     cancel.ThrowIfCancellationRequested();
                     if (process.ExitCode != 0 || error.Length > 0)
                         throw new InvalidOperationException(error.Length > 0 ? error : "Media tool exited with code " + process.ExitCode + ".");
-                    return stdout.GetAwaiter().GetResult();
+                    return output;
                 }
             }
         }
@@ -346,6 +369,9 @@ namespace MediaMetadataEditor
             foreach (var change in changes)
                 if (!mp4 || NativeMp4Tags.Contains(change.Key)) args.AddRange(new[] { "-metadata", change.Key + "=" + change.Value });
             if (mp4 && !extended) args.AddRange(new[] { "-movflags", "+faststart" });
+            // A timescale derived from both audio and cover streams can overflow
+            // MP4 chapter sample durations on long books. Keep millisecond timing.
+            if (mp4 && media.Chapters>0) args.AddRange(new[] { "-movie_timescale", "1000" });
             string extension = System.IO.Path.GetExtension(temp).ToLowerInvariant();
             if (extension == ".m4a" || extension == ".m4b") args.AddRange(new[] { "-brand", extension == ".m4a" ? "M4A " : "M4B " });
             int attachmentIndex = mapped.Count(t => t.Kind == "attachment");
@@ -361,8 +387,22 @@ namespace MediaMetadataEditor
         }
 
         public void Save(Media media, IList<Track> subtitles, Dictionary<string, string> changes, bool extended,
-            string target, bool replace, bool decode, Action<string> status, CancellationToken cancel)
+            string target, bool replace, bool decode, Action<string> status, CancellationToken cancel,
+            Action<string,double> progress = null)
         {
+            // Weight full-file passes separately. Never report completion before commit.
+            bool video=media.Tracks.Any(t=>t.Kind=="video"&&!t.Cover);
+            double writing=!video && IsMp4(target) && !extended ? 4 : 1;
+            double hashing=writing+.5, decoding=hashing+(replace?2:0);
+            double total=decoding+(decode||replace?(video?10:4):0);
+            Func<string,double,double,Action<double>> stage = (name,start,weight) => {
+                if (progress == null) return null;
+                progress(name,start/total);
+                return seconds => {
+                    if (media.Duration > 0 && seconds > 0)
+                        progress(name,(start + weight * Math.Min(.99,seconds/media.Duration))/total);
+                };
+            };
             string temp = TempBeside(target);
             var covers = new Dictionary<Track, string>();
             try
@@ -390,10 +430,12 @@ namespace MediaMetadataEditor
                     }
                     var args = RemuxArguments(media, subtitles, changes, extended, temp, covers, out plan);
                     status("Writing media to a temporary file…");
-                    Run(Ffmpeg, args, cancel);
+                    Run(Ffmpeg, args, cancel,stage("Writing",0,writing));
                     if (extended && IsMp4(temp)) Mp4Metadata.Append(temp, media.Tags, changes);
                     status("Checking output streams, packet counts and chapters…");
+                    stage("Checking copy",writing,0);
                     var result = Probe(temp, true, cancel);
+                    stage("Checking source",writing+.25,0);
                     var source = Probe(media.Path, true, cancel);
                     Verify(media, source, result, plan, changes);
                     VerifyNewArtwork(result, plan, cancel);
@@ -401,16 +443,18 @@ namespace MediaMetadataEditor
                     if (replace)
                     {
                         status("Comparing encoded audio and video with the source…");
-                        CompareStreamHashes(media.Path, plan, result, cancel);
+                        CompareStreamHashes(media.Path, plan, result, cancel,stage,hashing);
                     }
                     if (decode || replace)
                     {
                         status("Decoding output to check for media errors…");
                         Run(Ffmpeg, new[] { "-nostdin", "-v", "error", "-xerror", "-err_detect", "explode", "-i", temp,
-                            "-map", "0:V?", "-map", "0:a?", "-f", "null", "NUL" }, cancel);
+                            "-map", "0:V?", "-map", "0:a?", "-f", "null", "NUL" }, cancel,
+                            stage("Decoding",decoding,total-decoding));
                     }
                 }
 
+                stage("Finishing",total*.995,0);
                 cancel.ThrowIfCancellationRequested();
                 if (replace)
                 {
@@ -456,7 +500,8 @@ namespace MediaMetadataEditor
             }
         }
 
-        private void CompareStreamHashes(string input, List<Track> plan, Media output, CancellationToken cancel)
+        private void CompareStreamHashes(string input, List<Track> plan, Media output, CancellationToken cancel,
+            Func<string,double,double,Action<double>> stage,double start)
         {
             var inputStreams = plan.Where(IsPlayable).ToArray();
             var outputStreams = output.Tracks.Where(IsPlayable);
@@ -464,9 +509,12 @@ namespace MediaMetadataEditor
             // The stream plan retains relative order within each media type.
             var groups = outputStreams.GroupBy(t => t.Kind).ToDictionary(g => g.Key, g => new Queue<Track>(g));
             foreach (var track in inputStreams) matchingOutput.Add(groups[track.Kind].Dequeue());
-            string before = StreamHashes(input, inputStreams, cancel);
-            string after = StreamHashes(output.Path, matchingOutput, cancel);
-            if (before.Length == 0 || before != after)
+            string before = StreamHashes(input, inputStreams, cancel,stage("Hashing source",start,1));
+            string after = StreamHashes(output.Path, matchingOutput, cancel,stage("Hashing copy",start+1,1));
+            // FFmpeg releases emit either compact hashes or a header and size column.
+            var hashes=before.Split('\n').Where(line=>!line.StartsWith("#")).ToArray();
+            if (before.Length == 0 || before != after || hashes.Length != inputStreams.Length ||
+                hashes.Any(line=>!Regex.IsMatch(line.Trim(),@"^\d+,\s*(?:[av],SHA256=|\d+,\s*)[a-fA-F0-9]{64}$")))
                 throw new InvalidOperationException("Encoded audio or video changed during remux. The original has been kept.");
         }
 
@@ -475,12 +523,12 @@ namespace MediaMetadataEditor
             return !track.Cover && (track.Kind == "audio" || track.Kind == "video");
         }
 
-        private string StreamHashes(string path, IEnumerable<Track> tracks, CancellationToken cancel)
+        private string StreamHashes(string path, IEnumerable<Track> tracks, CancellationToken cancel,Action<double> progress)
         {
             var args = new List<string> { "-nostdin", "-v", "error", "-xerror", "-i", path };
             foreach (var track in tracks) args.AddRange(new[] { "-map", "0:" + track.Index });
             args.AddRange(new[] { "-c", "copy", "-hash", "sha256", "-f", "streamhash", "pipe:1" });
-            return Run(Ffmpeg, args, cancel).Trim();
+            return Run(Ffmpeg, args, cancel,progress).Trim();
         }
 
         internal static void Verify(Media media, Media source, Media result, List<Track> plan, Dictionary<string, string> changes)

@@ -33,6 +33,7 @@ namespace MediaMetadataEditor
       if(existing!=null&&!Ask("Replace the current cover with “"+Path.GetFileName(path)+"”?","Replace cover art"))return;
 
       await Run("Checking the cover image…",(tools,token)=>tools.ReadArtwork(Path.GetFullPath(path),token),cover=>{
+        Remember("cover change");
         if(existing==null)media.Tracks.Add(cover);
         else media.Tracks[media.Tracks.IndexOf(existing)]=cover;
         trackDirty=true;
@@ -97,9 +98,11 @@ namespace MediaMetadataEditor
         if(!advanced)KeepSingleFile(path);
         if(media!=null&&trackDirty)ForgetTile(media.Path);
         ForgetTile(path);
-        media=loaded;order.Clear();order.AddRange(media.Tracks.Where(t=>t.Kind=="subtitle"));changes.Clear();trackDirty=false;
+        ClearHistory();media=loaded;order.Clear();order.AddRange(media.Tracks.Where(t=>t.Kind=="subtitle"));changes.Clear();trackDirty=false;
         loading=true;
         extended.Checked=MediaTools.IsMp4(path)&&media.Tags.Keys.Any(Mp4Metadata.IsExtendedKey);
+        originalTracks=media.Tracks.Select(t=>t.Copy()).ToArray();
+        originalExtended=extended.Checked;
         string ext=Path.GetExtension(path).ToLowerInvariant();
         SetPreset(ext==".m4b"?1:ext==".mp3"||ext==".m4a"?3:0);
         loading=false;FillGrid();FillChapters();ShowTracks();SelectQueue();status.Text="";
@@ -125,7 +128,7 @@ namespace MediaMetadataEditor
       if(media!=null&&media.Path==path&&!Discard())return;
       int index=queue.SelectedIndex;selecting=true;queue.Items.RemoveAt(index);selecting=false;
       ForgetTile(path);
-      if(media!=null&&media.Path==path){media=null;changes.Clear();trackDirty=false;}
+      if(media!=null&&media.Path==path){ClearHistory();media=null;changes.Clear();trackDirty=false;}
       UpdateUI();
       if(media==null&&queue.Items.Count>0)await Open((string)queue.Items[Math.Min(index,queue.Items.Count-1)],false);
       else if(media==null)status.Text="Add files to start.";
@@ -271,6 +274,7 @@ namespace MediaMetadataEditor
       catch(Exception ex){status.Text="Operation could not be completed.";Notice(ex.Message);}
       finally{
         busy.Dispose();busy=null;UpdateUI();
+        progress.Style=ProgressBarStyle.Marquee;progress.Value=0;
         if(closing&&!IsDisposed)BeginInvoke(new Action(Close));
       }
       return false;
@@ -291,7 +295,7 @@ namespace MediaMetadataEditor
       if(resetButton.Visible!=ready){resetButton.Visible=ready;ApplyResponsiveLayout();}resetButton.Enabled=openButton.Enabled=!running;welcome.Visible=!ready;work.Visible=ready;
       if(ready)work.BringToFront();else welcome.BringToFront();
       work.Enabled=queue.Enabled=configure.Enabled=add.Enabled=!running;
-      save.Visible=replace.Visible=ready;
+      save.Visible=replace.Visible=ready&&!running;
       save.Enabled=replace.Enabled=decode.Enabled=ready&&!running;
       extended.Enabled=ready&&!running&&MediaTools.IsMp4(media.Path);
       cancel.Visible=progress.Visible=running;count.Text="FILES   /   "+queue.Items.Count;
@@ -375,14 +379,19 @@ namespace MediaMetadataEditor
         }
         return Tuple.Create(tracks,errors);
       },result=>{
+        bool recorded=false;
         foreach(var track in result.Item1){
           int index=order.FindIndex(t=>String.Equals(SubtitleName(t),track.Name,StringComparison.OrdinalIgnoreCase));
           if(index>=0){
             var answer=MessageBox.Show(this,"A subtitle named “"+track.Name+"” already exists.\n\nYes replaces it. No keeps both. Cancel skips this track.",
               "Replace subtitle?",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2);
             if(answer==DialogResult.Cancel)continue;
+            if(!recorded){Remember("subtitle import");recorded=true;}
             if(answer==DialogResult.Yes){track.Flags=order[index].Flags;order[index]=track;}else order.Add(track);
-          }else order.Add(track);
+          }else{
+            if(!recorded){Remember("subtitle import");recorded=true;}
+            order.Add(track);
+          }
           trackDirty=true;
         }
         ShowTracks();status.Text="Subtitle list updated.";
@@ -392,12 +401,14 @@ namespace MediaMetadataEditor
     void MoveSubtitle(int from,int to)
     {
       if(busy!=null||from<0||from>=order.Count||to<0||to>=order.Count||from==to)return;
+      Remember("subtitle move");
       Track track=order[from];order.RemoveAt(from);order.Insert(to,track);
       trackDirty=true;ShowTracks();subs.SelectedIndex=to;
     }
     void RemoveSubtitle()
     {
       int index=subs.SelectedIndex;if(index<0)return;
+      Remember("subtitle removal");
       order.RemoveAt(index);trackDirty=true;ShowTracks();subs.SelectedIndex=Math.Min(index,order.Count-1);
     }
     void EditSubtitle()
@@ -415,6 +426,7 @@ namespace MediaMetadataEditor
         options.Controls.AddRange(new Control[]{defaultOption,forced});rows.Controls.Add(options,0,4);
         DialogActions(dialog,rows,5);dialog.Controls.Add(rows);
         if(ShowEditorDialog(dialog)!=DialogResult.OK)return;
+        Remember("subtitle properties");
         track.Name=name.Text.Trim();track.Language=LanguageNames.Iso(language.Text.Trim());
         var flags=track.Flags.Where(f=>f!="default"&&f!="forced").ToList();
         if(defaultOption.Checked)flags.Add("default");if(forced.Checked)flags.Add("forced");
@@ -427,6 +439,7 @@ namespace MediaMetadataEditor
       if(!track.Removed&&!media.Tracks.Any(t=>t!=track&&!t.Removed&&(t.Kind=="audio"||(t.Kind=="video"&&!t.Cover)))){
         Notice("Keep at least one playable audio or video track.");return;
       }
+      Remember("audio change");
       track.Removed=!track.Removed;trackDirty=true;ShowTracks();
     }
     async void Extract(ListBox list)
@@ -512,19 +525,30 @@ namespace MediaMetadataEditor
         if(!Ask("Some edited fields need extended MP4 tags. Save using mdta tags? Some players only display traditional tags.","Extended MP4 tags"))return;
         extra=true;
       }
-      if(overwrite){
-        if(!Ask("Replace this original file?\n\n"+path+"\n\nThe editor will write a separate copy, check its tracks and tags, compare audio and video, and fully decode it. This can take several minutes. If verification fails, the original stays in place.\n\nChoose Yes to confirm you understand that the verified copy will replace the original. A dated .bak backup will remain alongside it.","Replace original"))return;
-      }
+      if(!ReviewSave(path,overwrite,extra))return;
       var edits=new Dictionary<string,string>(changes,StringComparer.OrdinalIgnoreCase);
       var tracks=order.ToArray();bool full=decode.Checked;
       string backup=null;
-      IProgress<string> report=new Progress<string>(message=>{if(busy!=null)status.Text=message;});
+      var watch=System.Diagnostics.Stopwatch.StartNew();
+      IProgress<Tuple<string,double>> report=new Progress<Tuple<string,double>>(update=>{
+        if(busy==null||!watch.IsRunning||IsDisposed)return;
+        double fraction=update.Item2;
+        progress.Style=ProgressBarStyle.Continuous;
+        progress.Value=Math.Max(progress.Value,Math.Min(99,(int)(fraction*100)));
+        string estimate="Estimating…";
+        double elapsed=watch.Elapsed.TotalSeconds;
+        if(fraction>.005&&elapsed>=1){
+          double seconds=Math.Ceiling(elapsed*(1-fraction)/fraction);
+          estimate=seconds<60?"~"+seconds+"s left":"~"+Math.Ceiling(seconds/60)+" min left";
+        }
+        status.Text=progress.Value+"%   ·   "+update.Item1+"   ·   "+estimate;
+      });
       bool success=await Run("Preparing save…",(tools,token)=>{
         tools.Save(source,tracks,edits,extra,path,overwrite,full,message=>{
           if(message.StartsWith("Original retained at ",StringComparison.Ordinal))backup=message;
-          else report.Report(message);
-        },token);return path;
-      },target=>status.Text="Saved   ·   "+Path.GetFileName(target));
+        },token,(stage,fraction)=>report.Report(Tuple.Create(stage,fraction)));return path;
+      },target=>{progress.Value=100;status.Text="Saved   ·   "+Path.GetFileName(target);});
+      watch.Stop();
       if(!success||closing)return;
       if(!queue.Items.Cast<string>().Contains(path,StringComparer.OrdinalIgnoreCase))queue.Items.Add(path);
       await Open(path,true);
