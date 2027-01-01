@@ -40,6 +40,8 @@ MP3 does not carry subtitle tracks. MP4-family files use timed text for new text
 
 ## Screenshots
 
+These screenshots show v1.0.8 in light and dark mode. The main media title uses Rosario Bold, embedded under the [SIL Open Font License](Rosario-OFL.txt).
+
 ### Simple Mode
 
 ![Simple Mode in light mode with the audiobook title, M4B format chip and editable tags](simple-tags.png)
